@@ -25,12 +25,12 @@ If you have ever seen the `<error>Tool result is too large</error>` while trying
 
 ## 💬 Community & Support
 
-Join the conversation! If you have questions about using this bridge with Neo4j, Discord data graphs, or GraphQL in general, come hang out with us:
+Have questions about using this bridge with Neo4j, dynamic GraphQL schemas, or MCP clients?
 
-* **Discord Channel:** [#mcp-graphql-enhanced](https://discord.com/channels/625400653321076807/1480510460339159184)
-* **Server:** The official **GraphQL Discord**
+* **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/letoribo/mcp-graphql-enhanced/issues)
+* **Questions & Architecture Discussions:** [GitHub Discussions](https://github.com/letoribo/mcp-graphql-enhanced/discussions)
 
-This is the best place to share your feedback, report issues, or suggest new "enhanced" features for the bridge.
+This is the best place to share feedback, report issues, or suggest new "enhanced" features for the bridge.
 
 ## ✨ Key Enhancements
 * ✅ **Dynamic Endpoint Switching** — Hot-swap targets on the fly directly via tool arguments without restarting the server or losing session context.
