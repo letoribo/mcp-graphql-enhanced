@@ -46,9 +46,54 @@ export function renderGraphiQL(endpoint: string, headers: object = {}): string {
 
     <script>
         window.addEventListener('load', function() {
-            if (typeof GraphiQL !== 'undefined') {
+                        if (typeof GraphiQL !== 'undefined') {
+                const stripDirectivesFromIntrospection = (query) => {
+                    const idx = query.indexOf('directives');
+                    if (idx === -1) return query;
+                    const braceStart = query.indexOf('{', idx);
+                    if (braceStart === -1) return query;
+                    let depth = 0;
+                    let end = braceStart;
+                    for (; end < query.length; end++) {
+                        if (query[end] === '{') depth++;
+                        else if (query[end] === '}') {
+                            depth--;
+                            if (depth === 0) { end++; break; }
+                        }
+                    }
+                    return query.slice(0, idx) + query.slice(end);
+                };
+
+                const resilientFetcher = async (url, options) => {
+                    const res = await window.fetch(url, options);
+                    if (options && typeof options.body === 'string' && options.body.includes('IntrospectionQuery')) {
+                        try {
+                            const json = await res.clone().json();
+                            if (json && json.errors && !json.data) {
+                                const parsed = JSON.parse(options.body);
+                                parsed.query = stripDirectivesFromIntrospection(parsed.query);
+                                const retryRes = await window.fetch(url, {
+                                    ...options,
+                                    body: JSON.stringify(parsed)
+                                });
+                                const retryJson = await retryRes.json();
+                                if (retryJson && retryJson.data && retryJson.data.__schema && !retryJson.data.__schema.directives) {
+                                    retryJson.data.__schema.directives = [];
+                                }
+                                return new Response(JSON.stringify(retryJson), {
+                                    status: retryRes.status,
+                                    statusText: retryRes.statusText,
+                                    headers: retryRes.headers
+                                });
+                            }
+                        } catch (_) {}
+                    }
+                    return res;
+                };
+
                 const fetcher = GraphiQL.createFetcher({ 
-                    url: '${endpoint}'
+                    url: '${endpoint}',
+                    fetch: resilientFetcher
                 });
                 
                 const root = ReactDOM.createRoot(document.getElementById('graphiql'));

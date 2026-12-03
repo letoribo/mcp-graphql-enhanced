@@ -299,11 +299,15 @@ async function loadSchemas(
 
             const results = await Promise.all(endpoints.map(async (url) => {
                 try {
-                    const fetchIntrospection = async (options?: any, useMinimalQuery = false) => {
+                    const fetchIntrospection = async (options?: any, useMinimalQuery = false, omitDirectives = false) => {
                         try {
+                            const directivesBlock = omitDirectives
+                                ? ''
+                                : 'directives { name description locations args { ...InputValue } } ';
                             const queryStr = useMinimalQuery
-                                ? `query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { ...FullType } directives { name description locations args { ...InputValue } } } } fragment FullType on __Type { kind name description fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason } inputFields { ...InputValue } interfaces { ...TypeRef } enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } } fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } }`
+                                ? `query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { ...FullType } ${directivesBlock}} } fragment FullType on __Type { kind name description fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason } inputFields { ...InputValue } interfaces { ...TypeRef } enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } } fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } }`
                                 : getIntrospectionQuery(options);
+
 
                             const cleanHeaders: Record<string, string> = {
                                 "Content-Type": "application/json",
@@ -347,7 +351,7 @@ async function loadSchemas(
                                 return null;
                             }
 
-                            if (!json?.data) {
+                                                        if (!json?.data) {
                                 console.error(`[SYNC-WARN] No data in response from ${url}`);
                                 return null;
                             }
