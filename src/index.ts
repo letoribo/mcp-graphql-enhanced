@@ -824,8 +824,9 @@ export const introspectHandler = async (args: {
         };
     }
 
-    if (typeDepth !== undefined) {
-        if (typeof typeDepth !== 'number' || isNaN(typeDepth) || typeDepth < 0 || typeDepth > 5) {
+    if (typeDepth !== undefined && typeDepth !== null && String(typeDepth).trim() !== '') {
+        const parsedDepth = Number(typeDepth);
+        if (isNaN(parsedDepth) || parsedDepth < 0 || parsedDepth > 5) {
             return {
                 content: [{
                     type: "text" as const,
@@ -834,6 +835,9 @@ export const introspectHandler = async (args: {
                 isError: true
             };
         }
+        typeDepth = parsedDepth;
+    } else {
+        typeDepth = undefined;
     }
 
     const hasTypeNames = cleanTypeNames !== undefined && cleanTypeNames.length > 0;
@@ -953,7 +957,7 @@ registerTool(
             "If provided, returns the detailed SDL definitions for these types. " +
             "If omitted, returns a system-wide Federated Manifest overview."
         ),
-        typeDepth: z.number().optional().describe("Depth of nested fields to retrieve (0 to 5, default: 2)"),
+        typeDepth: z.coerce.number().min(0).max(5).optional().describe("Depth of nested fields to retrieve (0 to 5, default: 2)"),
         endpoint: z.string().optional().describe("Optional target GraphQL HTTP/HTTPS URL to dynamically switch endpoint before execution."),
         headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the introspection request (e.g. '{\"Authorization\": \"Bearer token\"}').")
     }, 
