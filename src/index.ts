@@ -229,7 +229,9 @@ async function performUpdate(
         if (currentSDL !== cachedSDL) {
             cachedSDL = currentSDL;
             const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-            const sourceInfo = (env.SCHEMA && !targetEndpoint) ? 'SDL File' : `${cachedSchemas.length} Active Nodes`;
+            const sourceInfo = (env.SCHEMA && !targetEndpoint)
+                ? (activeEndpoint ? `Hybrid (${sdlMode} -> ${activeEndpoint})` : 'SDL File')
+                : `${cachedSchemas.length} Active Nodes`;
 
             return [
                 `✨ SCHEMA EVOLVED (${duration}s)`,
@@ -264,7 +266,8 @@ async function loadSchemas(
         let tempSchemas: any[] = [];
         const manifest: any[] = [];
 
-        if (env.SCHEMA && !targetEndpoint) {
+        const isDefaultEndpoint = !targetEndpoint || targetEndpoint.trim() === activeEndpoint;
+        if (env.SCHEMA && isDefaultEndpoint) {
             let sdl: string;
             if (isRemoteSdl) {
                 // Operator-configured SDL URL (never a caller override): trusted for env.HEADERS
@@ -278,13 +281,76 @@ async function loadSchemas(
             } else {
                 sdl = await introspectLocalSchema(env.SCHEMA.trim());
             }
-            const localSchema = buildASTSchema(gqlParse(sdl));
-            localSchema._originUrl = sdlMode;
+            const primaryEndpoint = effectiveEndpoint ? effectiveEndpoint.split(',')[0].trim() : "";
+            let mergedSDL = sdl;
+            if (primaryEndpoint) {
+                try {
+                    const { printSchema } = require("graphql");
+                    const res = await scopedFetch(primaryEndpoint, {
+                        method: "POST",
+                        headers: buildRequestHeaders(primaryEndpoint, customHeaders),
+                        body: JSON.stringify({ query: getIntrospectionQuery(getSafeIntrospectionOptions(5)) })
+                    });
+                    if (res.ok) {
+                        const json: any = await res.json();
+                        if (json?.data) {
+                            const remoteSchema = buildClientSchema(json.data);
+                            const parsedLocalSchema = buildASTSchema(gqlParse(sdl));
+                            const canonicalLocalSDL = printSchema(parsedLocalSchema);
+                            const localTypes = new Set(Object.keys(parsedLocalSchema.getTypeMap()));
+                            const rootNames = new Set([
+                                parsedLocalSchema.getQueryType()?.name || "Query",
+                                parsedLocalSchema.getMutationType()?.name || "Mutation",
+                                parsedLocalSchema.getSubscriptionType()?.name || "Subscription"
+                            ]);
+                            const remoteSDL = printSchema(remoteSchema);
+                            const remoteAst = gqlParse(remoteSDL);
+                            const extraDefs = remoteAst.definitions.filter((def: any) =>
+                                def.name?.value && !localTypes.has(def.name.value) && !rootNames.has(def.name.value)
+                            );
+
+                            const remoteQuery = remoteSchema.getQueryType()?.getFields();
+                            const localQuery = parsedLocalSchema.getQueryType()?.getFields();
+                            const extraQueryFields = remoteQuery
+                                ? Object.values(remoteQuery).filter((f: any) => !localQuery || !localQuery[f.name])
+                                : [];
+
+                            const remoteMut = remoteSchema.getMutationType()?.getFields();
+                            const localMut = parsedLocalSchema.getMutationType()?.getFields();
+                            const extraMutFields = remoteMut
+                                ? Object.values(remoteMut).filter((f: any) => !localMut || !localMut[f.name])
+                                : [];
+
+                            const formatField = (f: any) => {
+                                const argsStr = f.args?.length
+                                    ? `(${f.args.map((a: any) => `${a.name}: ${a.type}`).join(", ")})`
+                                    : "";
+                                return `  ${f.name}${argsStr}: ${f.type}`;
+                            };
+
+                            const { print } = require("graphql");
+                            const extraSDL = extraDefs.map((d: any) => print(d)).join("\n\n");
+                            const extendQuery = extraQueryFields.length > 0
+                                ? `\n${localQuery ? "extend type Query" : "type Query"} {\n${extraQueryFields.map(formatField).join("\n")}\n}`
+                                : "";
+                            const extendMut = extraMutFields.length > 0
+                                ? `\n${localMut ? "extend type Mutation" : "type Mutation"} {\n${extraMutFields.map(formatField).join("\n")}\n}`
+                                : "";
+                            mergedSDL = [canonicalLocalSDL, extraSDL, extendQuery, extendMut].filter(Boolean).join("\n\n");
+                        }
+                    }
+                } catch (e: any) {
+                    console.warn(`[SYNC-WARN] Could not merge remote schema from ${primaryEndpoint}: ${e?.message || e}`);
+                }
+            }
+            const localSchema = buildASTSchema(gqlParse(mergedSDL));
+            localSchema._originUrl = primaryEndpoint || sdlMode;
             tempSchemas = [localSchema];
 
+            const baseLabel = isRemoteSdl ? `Remote SDL (${env.SCHEMA.trim()})` : "Local SDL File";
             manifest.push({
-                endpoint: isRemoteSdl ? `Remote SDL (${env.SCHEMA.trim()})` : "Local SDL File",
-                availableMutations: ["*"],
+                endpoint: primaryEndpoint ? `${baseLabel} -> ${primaryEndpoint}` : baseLabel,
+                availableMutations: env.ALLOW_MUTATIONS ? ["*"] : ["Read Only (Writes Disabled)"],
                 domainEntities: Object.keys(localSchema.getTypeMap()).filter(t => !t.startsWith('__'))
             });
         } else if (!effectiveEndpoint) {
@@ -991,6 +1057,16 @@ async function executeGraphQL(query: string, variables: any, clientHeaders?: Rec
     const targetPlaygroundUrl = playgroundEndpoint || activeEndpoint;
 
     if (query.includes("__schema")) {
+        if (env.SCHEMA && !playgroundEndpointVersion) {
+            const schemaObj = await getSchema();
+            if (schemaObj && typeof schemaObj !== "string") {
+                return await graphql({
+                    schema: schemaObj,
+                    source: query,
+                    variableValues: variables,
+                });
+            }
+        }
         if (targetPlaygroundUrl) {
             const snapshot = await loadSchemas(5, clientHeaders, targetPlaygroundUrl);
             if (snapshot.schemas.length > 0) {
@@ -1285,11 +1361,13 @@ async function main() {
         start(env.MCP_PORT);
     }
 
-    const bootSource = env.ENDPOINT
-        ? env.ENDPOINT
-        : env.SCHEMA
-            ? `${sdlMode} (${env.SCHEMA})`
-            : "safe-defaults (offline mode)";
+    const bootSource = (env.SCHEMA && env.ENDPOINT)
+        ? `hybrid (${sdlMode}: ${env.SCHEMA} -> ${env.ENDPOINT})`
+        : env.ENDPOINT
+            ? env.ENDPOINT
+            : env.SCHEMA
+                ? `${sdlMode} (${env.SCHEMA})`
+                : "safe-defaults (offline mode)";
 
     console.error(`[BOOT] Initializing schema sync for: ${bootSource}`);
     getSchema(true).catch(err => console.error(`[BOOT-WARN] Initial sync failed: ${err.message}`));

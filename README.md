@@ -33,6 +33,7 @@ Have questions about using this bridge with Neo4j, dynamic GraphQL schemas, or M
 This is the best place to share feedback, report issues, or suggest new "enhanced" features for the bridge.
 
 ## ✨ Key Enhancements
+* ✅ **Hybrid Schema + Endpoint Stitching (since v5.1.0)** — Combine a local or remote SDL `SCHEMA` file with a live `ENDPOINT` simultaneously: introspect and validate AST against the unified supergraph contract while routing live queries and mutations to `ENDPOINT`.
 * ✅ **Dynamic Endpoint Switching** — Hot-swap targets on the fly directly via tool arguments without restarting the server or losing session context.
 * ✅ **Built-in GraphiQL IDE** — Visual playground at / (or /graphql, /graphiql) with pre-configured headers for instant testing and introspection.
 * ✅ **Dual Transport** — Supports both **STDIO** (for local CLI/client tools) and **HTTP/JSON-RPC** (for external/browser clients).
@@ -339,7 +340,18 @@ SCHEMA=https://raw.githubusercontent.com/letoribo/private-repo/refs/heads/master
 npx @letoribo/mcp-graphql-enhanced
 ```
 
-> **Note:** ENDPOINT takes priority over SCHEMA. If ENDPOINT is provided, the bridge will connect to the live API(s) and ignore the standalone SCHEMA source.
+**Hybrid Mode (`SCHEMA` + `ENDPOINT` simultaneously):**
+
+When both `SCHEMA` (local file or remote URL) and `ENDPOINT` are provided, the bridge automatically stitches them into a unified supergraph—merging unique types and root fields (`Query` / `Mutation`) from the live endpoint into your canonical SDL contract (with local/remote SDL definitions taking priority on duplicates):
+- **Introspection & AST Validation** run against the stitched contract.
+- **Query & Mutation Execution** routes directly to the live `ENDPOINT` without needing per-call `endpoint` overrides.
+
+```bash
+SCHEMA=./schema.graphql \
+ENDPOINT=https://api.example.com/graphql \
+ALLOW_MUTATIONS=true \
+npx @letoribo/mcp-graphql-enhanced
+```
 
 Enabling Mutations (Writes) Mutations are disabled by default for security. To enable them:
 ```
@@ -494,7 +506,7 @@ The server provides two main tools:
       > **Note:** `typeDepth` is only functional when `typeNames` is provided to narrow the scope.
     - `endpoint` *(optional, string)*: Target GraphQL HTTP/HTTPS URL to dynamically switch endpoint on the fly before executing introspection.
     - `headers` *(optional, string)*: JSON stringified object of custom HTTP headers (e.g., `'{"Authorization": "Bearer token"}'`).
-  - **Note:** Filtered introspection is only available when querying a live GraphQL endpoint.
+    - **Note:** Filtered introspection (`typeNames` and `typeDepth`) works across live endpoints, standalone SDL files (`SCHEMA`), and hybrid `SCHEMA` + `ENDPOINT` setups.
 2. **query-graphql**: Execute GraphQL queries against the endpoint. By default, mutations are disabled unless `ALLOW_MUTATIONS` is set to `true`.
   - ***Arguments:***
     - `query` *(required, string)*: The GraphQL query or mutation string.
