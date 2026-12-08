@@ -1,5 +1,13 @@
 // src/helpers/tool-registry.ts
 
+export interface ToolAnnotations {
+    title?: string;
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+}
+
 /**
  * Universal tool wrapper that registers tools for both MCP and HTTP Discovery.
  * Handles Zod schema parsing to generate metadata for external clients.
@@ -11,10 +19,15 @@ export function registerTool(
     name: string,
     description: string,
     schema: any,
-    handler: (args: any) => Promise<any>
+    handler: (args: any) => Promise<any>,
+    annotations?: ToolAnnotations
 ) {
     // 1. Official MCP Server registration
-    server.tool(name, description, schema, handler);
+    if (annotations) {
+        server.tool(name, description, schema, annotations, handler);
+    } else {
+        server.tool(name, description, schema, handler);
+    }
 
     // 2. Map handler for internal HTTP routing
     toolHandlers.set(name, handler);
@@ -23,6 +36,7 @@ export function registerTool(
     registeredToolsMetadata.push({
         name,
         description,
+        ...(annotations ? { annotations } : {}),
         inputSchema: {
             type: "object",
             properties: Object.fromEntries(

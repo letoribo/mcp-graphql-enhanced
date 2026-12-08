@@ -829,7 +829,14 @@ registerTool(
         headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the request."),
         endpoint: z.string().optional().describe("Optional target GraphQL HTTP/HTTPS URL to dynamically switch endpoint before execution."),
     }, 
-    queryGraphqlHandler
+    queryGraphqlHandler,
+    {
+        title: "Execute GraphQL Query",
+        readOnlyHint: !env.ALLOW_MUTATIONS,
+        destructiveHint: env.ALLOW_MUTATIONS,
+        idempotentHint: !env.ALLOW_MUTATIONS,
+        openWorldHint: true
+    }
 );
 
 /**
@@ -1027,7 +1034,14 @@ registerTool(
         endpoint: z.string().optional().describe("Optional target GraphQL HTTP/HTTPS URL to dynamically switch endpoint before execution."),
         headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the introspection request (e.g. '{\"Authorization\": \"Bearer token\"}').")
     }, 
-    introspectHandler
+    introspectHandler,
+    {
+        title: "Introspect GraphQL Schema",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true
+    }
 );
 
 // --- PROMPT REGISTRY ---
