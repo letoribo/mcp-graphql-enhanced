@@ -1,17 +1,25 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.letoribo/mcp-graphql-enhanced",
+  "title": "GraphQL Enhanced MCP",
   "description": "GraphQL gateway for LLMs. Handles huge GitHub GraphQL & @neo4j/graphql schemas without crashing",
+  "icons": [
+    {
+      "src": "https://avatars.githubusercontent.com/u/4941581?s=400&u=cdef27b4eff4e1e690ca63f7574b2bad9fc443b0&v=4",
+      "mimeType": "image/png",
+      "sizes": ["400x400"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/letoribo/mcp-graphql-enhanced",
     "source": "github"
   },
-  "version": "5.1.1",
+  "version": "5.1.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@letoribo/mcp-graphql-enhanced",
-      "version": "5.1.1",
+      "version": "5.1.2",
       "transport": {
         "type": "stdio"
       },

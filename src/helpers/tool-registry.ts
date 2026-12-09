@@ -23,11 +23,16 @@ export function registerTool(
     annotations?: ToolAnnotations
 ) {
     // 1. Official MCP Server registration
-    if (annotations) {
-        server.tool(name, description, schema, annotations, handler);
-    } else {
-        server.tool(name, description, schema, handler);
-    }
+    server.registerTool(
+        name,
+        {
+            ...(annotations?.title ? { title: annotations.title } : {}),
+            description,
+            inputSchema: schema,
+            ...(annotations ? { annotations } : {})
+        },
+        handler
+    );
 
     // 2. Map handler for internal HTTP routing
     toolHandlers.set(name, handler);

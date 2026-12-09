@@ -832,9 +832,9 @@ registerTool(
     queryGraphqlHandler,
     {
         title: "Execute GraphQL Query",
-        readOnlyHint: !env.ALLOW_MUTATIONS,
-        destructiveHint: env.ALLOW_MUTATIONS,
-        idempotentHint: !env.ALLOW_MUTATIONS,
+        readOnlyHint: env.ALLOW_MUTATIONS ? false : true,
+        destructiveHint: env.ALLOW_MUTATIONS ? true : false,
+        idempotentHint: env.ALLOW_MUTATIONS ? false : true,
         openWorldHint: true
     }
 );
