@@ -832,9 +832,9 @@ registerTool(
     queryGraphqlHandler,
     {
         title: "Execute GraphQL Query",
-        readOnlyHint: env.ALLOW_MUTATIONS ? false : true,
-        destructiveHint: env.ALLOW_MUTATIONS ? true : false,
-        idempotentHint: env.ALLOW_MUTATIONS ? false : true,
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
         openWorldHint: true
     }
 );
@@ -1164,13 +1164,7 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                     'X-Content-Type-Options': 'nosniff',
                     'X-XSS-Protection': '1; mode=block'
                 });
-                const host = req.headers.host || ''; 
-                const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
-                const endpoint = isLocal 
-                    ? `http://localhost:${env.MCP_PORT}/mcp` 
-                    : '/mcp';
-                    
-                return res.end(renderGraphiQL(endpoint, {}));
+                return res.end(renderGraphiQL('/mcp', {}));
             
             case '/health':
                 res.writeHead(200, { 'Content-Type': 'application/json' });
