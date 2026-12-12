@@ -262,7 +262,23 @@ async function loadSchemas(
         : activeEndpoint;
 
     try {
-        const { buildClientSchema, getIntrospectionQuery, buildASTSchema, parse: gqlParse } = require("graphql");
+        const { buildClientSchema, getIntrospectionQuery, buildASTSchema, parse: gqlParse, DirectiveLocation } = require("graphql");
+        const knownDirectiveLocations = new Set(Object.values(DirectiveLocation));
+        const sanitizeIntrospection = (data: any) => {
+            const dirLocType = data?.__schema?.types?.find((t: any) => t.name === "__DirectiveLocation");
+            if (dirLocType?.enumValues) {
+                dirLocType.enumValues = dirLocType.enumValues.filter((v: any) => knownDirectiveLocations.has(v.name));
+            }
+            if (Array.isArray(data?.__schema?.directives)) {
+                for (const dir of data.__schema.directives) {
+                    if (Array.isArray(dir.locations)) {
+                        dir.locations = dir.locations.filter((loc: string) => knownDirectiveLocations.has(loc));
+                    }
+                }
+            }
+            return data;
+        };
+
         let tempSchemas: any[] = [];
         const manifest: any[] = [];
 
@@ -294,7 +310,7 @@ async function loadSchemas(
                     if (res.ok) {
                         const json: any = await res.json();
                         if (json?.data) {
-                            const remoteSchema = buildClientSchema(json.data);
+                            const remoteSchema = buildClientSchema(sanitizeIntrospection(json.data));
                             const parsedLocalSchema = buildASTSchema(gqlParse(sdl));
                             const canonicalLocalSDL = printSchema(parsedLocalSchema);
                             const localTypes = new Set(Object.keys(parsedLocalSchema.getTypeMap()));
@@ -417,7 +433,7 @@ async function loadSchemas(
                                 return null;
                             }
 
-                                                        if (!json?.data) {
+                            if (!json?.data) {
                                 console.error(`[SYNC-WARN] No data in response from ${url}`);
                                 return null;
                             }
@@ -442,11 +458,16 @@ async function loadSchemas(
                     }
 
                     if (!introspectionData) {
+                        console.error(`[SYNC-INFO] Retrying ${url} without directives introspection...`);
+                        introspectionData = await fetchIntrospection(undefined, true, true);
+                    }
+
+                    if (!introspectionData) {
                         console.error(`[SYNC-WARN] Skipping ${url}: Unable to fetch valid introspection data.`);
                         return null;
                     }
 
-                    const schemaInstance = buildClientSchema(introspectionData);
+                    const schemaInstance = buildClientSchema(sanitizeIntrospection(introspectionData));
                     schemaInstance._originUrl = url;
 
                     const typeMap = schemaInstance.getTypeMap();

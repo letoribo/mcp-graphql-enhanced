@@ -14,12 +14,12 @@
     "url": "https://github.com/letoribo/mcp-graphql-enhanced",
     "source": "github"
   },
-  "version": "5.1.3",
+  "version": "5.1.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@letoribo/mcp-graphql-enhanced",
-      "version": "5.1.3",
+      "version": "5.1.4",
       "transport": {
         "type": "stdio"
       },
