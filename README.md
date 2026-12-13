@@ -522,10 +522,10 @@ Ever wished your GraphQL queries generated inside Claude Desktop or Antigravity 
 - **graphql-schema**: The server exposes the GraphQL schema as a resource that clients can access. This is either the local schema file, a schema file hosted at a URL, or based on an introspection query.
 ## Available Tools
 The server provides two main tools:
-1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts full SDL definitions for specific types. Use this first to navigate the graph structure.
+1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts lean JSON type definitions for specific types and root fields. Use this first to navigate the graph structure.
   - ***Arguments:***
     - `filter` *(optional, string)*: Case-insensitive substring filter to search matching root queries, mutations, types, and `Type.field` paths in the manifest (prioritizing core domain entities).
-    - `typeNames` *(optional, array)*: List of specific types or root fields to introspect (e.g., `["User", "Message"]`, max 20). Returns detailed SDL definitions and automatically disambiguates overlapping type names across federated nodes (`<Type>_from_<origin>`).
+    - `typeNames` *(optional, array)*: List of specific types or root fields to introspect (e.g., `["User", "Message"]`, max 20). Returns lean JSON definitions (omitting null descriptions, empty arguments, and redundant leaf fields) and automatically disambiguates overlapping type names across federated nodes (`<Type>_from_<origin>`).
     - `typeDepth` *(optional, number)*: Controls the recursion level of nested fields (Default: `2`). 
       > **Note:** `typeDepth` is only functional when `typeNames` is provided to narrow the scope.
     - `endpoint` *(optional, string)*: Target GraphQL HTTP/HTTPS URL to dynamically switch endpoint on the fly before executing introspection.

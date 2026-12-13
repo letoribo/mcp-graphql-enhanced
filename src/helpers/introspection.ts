@@ -31,10 +31,18 @@ export function introspectSpecificTypes(schema: GraphQLSchema, typeNames: string
   const mutationType = schema.getMutationType();
   const mutationFields = mutationType ? mutationType.getFields() : {};
 
+    function unwrapType(type: any): any {
+    let current = type;
+    while (current && current.ofType) {
+      current = current.ofType;
+    }
+    return current;
+  }
+
   function resolveField(type: any, currentDepth: number): any {
-    const namedType = type.ofType ? type.ofType : type;
+    const namedType = unwrapType(type);
     
-    if (isScalarType(namedType) || currentDepth >= depth) {
+    if (!namedType || isScalarType(namedType) || isEnumType(namedType) || currentDepth >= depth) {
       return type.toString();
     }
 
@@ -44,10 +52,11 @@ export function introspectSpecificTypes(schema: GraphQLSchema, typeNames: string
       
       for (const [name, field] of Object.entries(fields)) {
         if (field.deprecationReason) continue;
-        resolvedFields[name] = {
-          type: field.type.toString(),
-          fields: resolveField(field.type, currentDepth + 1)
-        };
+        const typeStr = field.type.toString();
+        const nested = resolveField(field.type, currentDepth + 1);
+        resolvedFields[name] = typeof nested === "object" && nested !== null
+          ? { type: typeStr, fields: nested }
+          : { type: typeStr };
       }
       return resolvedFields;
     }
@@ -57,99 +66,101 @@ export function introspectSpecificTypes(schema: GraphQLSchema, typeNames: string
   function formatArgs(args: readonly any[]) {
     return args
       .filter(arg => !arg.deprecationReason)
-      .map(arg => ({
-        name: arg.name,
-        type: arg.type.toString(),
-        description: arg.description,
-      }));
+      .map(arg => {
+        const formatted: any = {
+          name: arg.name,
+          type: arg.type.toString(),
+        };
+        if (arg.description) formatted.description = arg.description;
+        return formatted;
+      });
   }
   
   for (const name of typeNames) {
     // --- ROOT FIELD RESOLUTION ---
-    // Check if the name refers to a root field (Query or Mutation) 
-    // rather than a named Type.
     const rootField = queryFields[name] || mutationFields[name];
     
     if (rootField) {
-      result[name] = {
+      const entry: any = {
         kind: queryFields[name] ? "QUERY_FIELD" : "MUTATION_FIELD",
-        description: rootField.description,
         type: rootField.type.toString(),
-        args: formatArgs(rootField.args),
-        nested: resolveField(rootField.type, 1)
       };
-      continue; // Field found, move to next requested name
+      if (rootField.description) entry.description = rootField.description;
+      const args = formatArgs(rootField.args || []);
+      if (args.length > 0) entry.args = args;
+      const nested = resolveField(rootField.type, 1);
+      if (typeof nested === "object" && nested !== null) entry.nested = nested;
+
+      result[name] = entry;
+      continue;
     }
 
     // --- NAMED TYPE RESOLUTION ---
-    // Fallback to standard type introspection if no root field matches
     const type = schema.getType(name);
     if (!type) continue;
-
 
     if (isObjectType(type) || isInterfaceType(type)) {
       const fields = type.getFields();
 
       const fieldEntries = Object.entries(fields)
+        .filter(([, field]: any) => !field.deprecationReason)
         .map(([fieldName, field]: any) => {
-             return [fieldName, {
-               type: field.type?.toString() || "unknown",
-               description: field.description,
-               args: formatArgs(field.args || []),
-               nested: resolveField(field.type, 1)
-             }];
+          const fieldObj: any = {
+            type: field.type?.toString() || "unknown",
+          };
+          if (field.description) fieldObj.description = field.description;
+          const args = formatArgs(field.args || []);
+          if (args.length > 0) fieldObj.args = args;
+          const nested = resolveField(field.type, 1);
+          if (typeof nested === "object" && nested !== null) fieldObj.nested = nested;
+          return [fieldName, fieldObj];
         });
 
-      result[name] = {
+      const entry: any = {
         kind: isInterfaceType(type) ? "INTERFACE" : "OBJECT",
-        description: type.description,
-        fields: Object.fromEntries(fieldEntries)
       };
+      if (type.description) entry.description = type.description;
+      entry.fields = Object.fromEntries(fieldEntries);
+      result[name] = entry;
     } else if (isInputObjectType(type)) {
-      result[name] = {
-        kind: "INPUT_OBJECT",
-        description: type.description,
-        fields: Object.fromEntries(
-          Object.entries(type.getFields())
-            .map(([fieldName, field]) => [
-              fieldName,
-              { type: field.type.toString(), description: field.description }
-            ])
-        )
-      };
+      const entry: any = { kind: "INPUT_OBJECT" };
+      if (type.description) entry.description = type.description;
+      entry.fields = Object.fromEntries(
+        Object.entries(type.getFields()).map(([fieldName, field]) => {
+          const f: any = { type: field.type.toString() };
+          if (field.description) f.description = field.description;
+          return [fieldName, f];
+        })
+      );
+      result[name] = entry;
     } else if (isEnumType(type)) {
-      result[name] = {
-        kind: "ENUM",
-        description: type.description,
-        values: type.getValues().map(v => ({ 
-          name: v.name, 
-          description: v.description 
-        }))
-      };
+      const entry: any = { kind: "ENUM" };
+      if (type.description) entry.description = type.description;
+      entry.values = type.getValues().map(v => {
+        const val: any = { name: v.name };
+        if (v.description) val.description = v.description;
+        return val;
+      });
+      result[name] = entry;
     } else if (isUnionType(type)) {
-      result[name] = {
-        kind: "UNION",
-        description: type.description,
-        possibleTypes: type.getTypes().map(t => t.name)
-      };
+      const entry: any = { kind: "UNION" };
+      if (type.description) entry.description = type.description;
+      entry.possibleTypes = type.getTypes().map(t => t.name);
+      result[name] = entry;
     } else if (isScalarType(type)) {
-      result[name] = {
-        kind: "SCALAR",
-        description: type.description
-      };
+      const entry: any = { kind: "SCALAR" };
+      if (type.description) entry.description = type.description;
+      result[name] = entry;
     } else {
-      // FIX: Fallback for types that weren't caught by the explicit checks
-      // This ensures ProxyInfo and other "flat" objects are reported
-      result[name] = {
-        kind: "OBJECT",
-        description: (type as any).description || "",
-        fields: Object.fromEntries(
-          Object.entries((type as any).getFields?.() || {}).map(([fieldName, field]: any) => [
-              fieldName,
-              { type: field.type.toString() }
-          ])
-        )
-      };
+      const entry: any = { kind: "OBJECT" };
+      if ((type as any).description) entry.description = (type as any).description;
+      entry.fields = Object.fromEntries(
+        Object.entries((type as any).getFields?.() || {}).map(([fieldName, field]: any) => [
+          fieldName,
+          { type: field.type.toString() }
+        ])
+      );
+      result[name] = entry;
     }
   }
 

@@ -1065,8 +1065,13 @@ export const introspectHandler = async (args: {
                 const matchedFields: string[] = [];
                 if (nodeSchema) {
                     const { isObjectType, isInterfaceType } = require("graphql");
+                    const rootNames = new Set([
+                        nodeSchema.getQueryType()?.name,
+                        nodeSchema.getMutationType()?.name,
+                        nodeSchema.getSubscriptionType()?.name
+                    ].filter(Boolean));
                     for (const [tName, gqlType] of Object.entries(nodeSchema.getTypeMap())) {
-                        if (tName.startsWith('__')) continue;
+                        if (tName.startsWith('__') || rootNames.has(tName)) continue;
                         if (isObjectType(gqlType) || isInterfaceType(gqlType)) {
                             for (const fName of Object.keys((gqlType as any).getFields())) {
                                 if (fName.toLowerCase().includes(keyword)) {
@@ -1183,7 +1188,7 @@ registerTool(
     "Retrieve GraphQL schema details or system manifest. " +
     "READ-ONLY: Non-destructive metadata discovery. " +
     "Usage: " +
-    "1. If 'typeNames' is provided: Returns the full SDL (Schema Definition Language) for the requested types, including fields and relations. " +
+    "1. If 'typeNames' is provided: Returns a compact JSON definition map for the requested types or root fields, including field types, arguments, and nested relations. " +
     "2. If 'filter' is provided (without 'typeNames'): Searches the manifest for mutations and types (including Input/Payload/Enum types) matching the keyword. " +
     "3. If both are omitted: Returns a compact Federated Manifest—a high-level summary of connected nodes, grouped capabilities, and core domain entities. " +
     "Use this to navigate the federated graph topology before executing queries.",
