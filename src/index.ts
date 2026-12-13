@@ -262,7 +262,11 @@ async function loadSchemas(
         : activeEndpoint;
 
     try {
-        const { buildClientSchema, getIntrospectionQuery, buildASTSchema, parse: gqlParse, DirectiveLocation } = require("graphql");
+        const {
+            buildClientSchema, getIntrospectionQuery, buildASTSchema,
+            parse: gqlParse, DirectiveLocation,
+            isInputObjectType, isEnumType, isScalarType
+        } = require("graphql");
         const knownDirectiveLocations = new Set(Object.values(DirectiveLocation));
         const sanitizeIntrospection = (data: any) => {
             const dirLocType = data?.__schema?.types?.find((t: any) => t.name === "__DirectiveLocation");
@@ -478,9 +482,19 @@ async function loadSchemas(
                         schemaInstance.getSubscriptionType()?.name
                     ].filter(Boolean));
 
-                    const entities = Object.keys(typeMap).filter(t =>
-                        !t.startsWith('__') && !rootTypes.has(t)
-                    );
+                    const entities: string[] = [];
+                    const auxiliaryTypes: string[] = [];
+                    for (const [name, gqlType] of Object.entries(typeMap)) {
+                        if (name.startsWith('__') || rootTypes.has(name)) continue;
+                        if (isInputObjectType(gqlType) || isEnumType(gqlType) || isScalarType(gqlType)) {
+                            auxiliaryTypes.push(name);
+                        } else {
+                            entities.push(name);
+                        }
+                    }
+
+                    const queryFields = schemaInstance.getQueryType()?.getFields();
+                    const queryNames = queryFields ? Object.keys(queryFields) : [];
 
                     const mutationFields = schemaInstance.getMutationType()?.getFields();
                     const mutationNames = mutationFields ? Object.keys(mutationFields) : [];
@@ -495,8 +509,10 @@ async function loadSchemas(
 
                     manifest.push({
                         endpoint: url,
+                        availableQueries: queryNames,
                         availableMutations: capabilities,
-                        domainEntities: entities
+                        domainEntities: entities,
+                        auxiliaryTypes
                     });
 
                     return schemaInstance;
@@ -868,7 +884,8 @@ export const introspectHandler = async (args: {
     typeNames?: string | string[], // <--- Allow both string and string[]
     typeDepth?: number, 
     endpoint?: string,
-    headers?: string 
+    headers?: string,
+    filter?: string
 }) => {
     let runtimeHeaders: Record<string, string> = {};
     if (args.headers) {
@@ -968,23 +985,142 @@ export const introspectHandler = async (args: {
         return { content: [{ type: "text" as const, text: "❌ System is not initialized." }] };
     }
 
-    if (!typeNames || typeNames.length === 0) {
-        const body = manifest.map((m: any) => {
-            const capabilities = (Array.isArray(m.availableMutations) && m.availableMutations.length > 0) 
-                ? m.availableMutations.join(', ') 
-                : 'Read Only';
+        if (!typeNames || typeNames.length === 0) {
+        const keyword = args.filter?.trim().toLowerCase();
 
-            return [
+        const groupCapabilities = (muts: string[]) => {
+            if (!Array.isArray(muts) || muts.length === 0) return 'Read Only';
+            if (keyword) {
+                const hits = muts.filter(n => n.toLowerCase().includes(keyword));
+                return hits.length > 0 ? hits.join(', ') : 'None matching filter';
+            }
+            if (muts.length <= 25) return muts.join(', ');
+
+            const buckets: Record<string, number> = {};
+            for (const n of muts) {
+                const prefixMatch = n.match(/^[a-z]+/);
+                const prefix = prefixMatch ? `${prefixMatch[0]}*` : 'other';
+                buckets[prefix] = (buckets[prefix] || 0) + 1;
+            }
+            const summary = Object.entries(buckets)
+                .sort((a, b) => b[1] - a[1])
+                .map(([k, count]) => `${k} (${count})`)
+                .join(', ');
+            return `${muts.length} mutations [${summary}] — pass filter="" (e.g. from ENTITIES below) to list matching names`;
+        };
+
+        const collapseSuffixGroups = (entities: string[]) => {
+            if (entities.length <= 30) {
+                return { core: entities, collapsedSummary: '' };
+            }
+
+            const suffixCounts: Record<string, number> = {};
+            const entitySuffix = new Map<string, string>();
+
+            for (const name of entities) {
+                const match = name.match(/^[A-Z][a-zA-Z0-9]*?([A-Z][a-z0-9]+)$/);
+                if (match && match[1]) {
+                    const suffix = match[1];
+                    entitySuffix.set(name, suffix);
+                    suffixCounts[suffix] = (suffixCounts[suffix] || 0) + 1;
+                }
+            }
+
+            const heavySuffixes = new Set(
+                Object.entries(suffixCounts)
+                    .filter(([, count]) => count >= 5)
+                    .map(([suffix]) => suffix)
+            );
+
+            if (heavySuffixes.size === 0) {
+                return { core: entities, collapsedSummary: '' };
+            }
+
+            const core = entities.filter(name => {
+                const s = entitySuffix.get(name);
+                return !s || !heavySuffixes.has(s);
+            });
+
+            const summary = Object.entries(suffixCounts)
+                .filter(([suffix]) => heavySuffixes.has(suffix))
+                .sort((a, b) => b[1] - a[1])
+                .map(([suffix, count]) => `*${suffix} (${count})`)
+                .join(', ');
+
+            return { core, collapsedSummary: summary };
+        };
+
+        const body = manifest.map((m: any) => {
+            const capabilities = groupCapabilities(m.availableMutations);
+            const aux: string[] = Array.isArray(m.auxiliaryTypes) ? m.auxiliaryTypes : [];
+
+            if (keyword) {
+                const queries = Array.isArray(m.availableQueries) ? m.availableQueries : [];
+                const matchedQueries = queries.filter((q: string) => q.toLowerCase().includes(keyword));
+                const matchedTypes = [...m.domainEntities, ...aux].filter((t: string) =>
+                    t.toLowerCase().includes(keyword)
+                );
+
+                const nodeSchema = callSchemas.find(s => s._originUrl === m.endpoint);
+                const matchedFields: string[] = [];
+                if (nodeSchema) {
+                    const { isObjectType, isInterfaceType } = require("graphql");
+                    for (const [tName, gqlType] of Object.entries(nodeSchema.getTypeMap())) {
+                        if (tName.startsWith('__')) continue;
+                        if (isObjectType(gqlType) || isInterfaceType(gqlType)) {
+                            for (const fName of Object.keys((gqlType as any).getFields())) {
+                                if (fName.toLowerCase().includes(keyword)) {
+                                    matchedFields.push(`${tName}.${fName}`);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const { core } = collapseSuffixGroups(m.domainEntities);
+                const coreSet = new Set(core);
+                matchedFields.sort((a, b) => {
+                    const aCore = coreSet.has(a.split('.')[0]) ? 0 : 1;
+                    const bCore = coreSet.has(b.split('.')[0]) ? 0 : 1;
+                    return aCore - bCore;
+                });
+
+                const fieldPreview = matchedFields.length > 40
+                    ? `${matchedFields.slice(0, 40).join(', ')} (+${matchedFields.length - 40} more)`
+                    : (matchedFields.length > 0 ? matchedFields.join(', ') : 'None');
+
+                return [
+                    `🌐 NODE: ${m.endpoint}`,
+                    `   MATCHING QUERIES: ${matchedQueries.length > 0 ? matchedQueries.join(', ') : 'None matching filter'}`,
+                    `   MATCHING MUTATIONS: ${capabilities}`,
+                    `   MATCHING TYPES: ${matchedTypes.length > 0 ? matchedTypes.join(', ') : 'None'}`,
+                    `   MATCHING FIELDS: ${fieldPreview}`
+                ].join('\n');
+            }
+
+            const { core, collapsedSummary } = collapseSuffixGroups(m.domainEntities);
+            const lines = [
                 `🌐 NODE: ${m.endpoint}`,
                 `   CAPABILITIES: ${capabilities}`,
-                `   ENTITIES: ${m.domainEntities.join(', ')}`
-            ].join('\n');
+                `   ENTITIES: ${core.join(', ')}`
+            ];
+            if (collapsedSummary) {
+                lines.push(`   COLLAPSED ENTITY GROUPS: [${collapsedSummary}] — queryable via typeNames or filter`);
+            }
+            if (aux.length > 0) {
+                lines.push(`   AUXILIARY TYPES: ${aux.length} omitted (Input/Enum/Scalar) — queryable via typeNames or filter`);
+            }
+            return lines.join('\n');
         }).join('\n\n');
+
+        const footer = manifest.length > 1
+            ? `\n\n💡 TIP: Overlapping type names across nodes are automatically disambiguated by origin node when queried via 'typeNames'.`
+            : '';
         
         return {
             content: [{ 
                 type: "text" as const, 
-                text: `FEDERATED SCHEMA OVERVIEW\n\n${body}` 
+                text: `FEDERATED SCHEMA OVERVIEW${keyword ? ` (filter: "${args.filter}")` : ''}\n\n${body}${footer}` 
             }] 
         };
     }
@@ -1011,7 +1147,12 @@ export const introspectHandler = async (args: {
                 resolution[name] = variants[0].data;
             } else {
                 variants.forEach((v, idx) => {
-                    resolution[`${name}_from_node_${idx + 1}`] = {
+                    const slug = (v.origin || `node_${idx + 1}`)
+                        .replace(/^https?:\/\//, '')
+                        .replace(/\/graphql\/?$/, '')
+                        .replace(/[^a-zA-Z0-9]+/g, '_')
+                        .replace(/^_|_$/g, '');
+                    resolution[`${name}_from_${slug}`] = {
                         ...v.data,
                         _meta: { origin_node: v.origin, conflict: "Structural difference detected across schemas" }
                     };
@@ -1043,7 +1184,8 @@ registerTool(
     "READ-ONLY: Non-destructive metadata discovery. " +
     "Usage: " +
     "1. If 'typeNames' is provided: Returns the full SDL (Schema Definition Language) for the requested types, including fields and relations. " +
-    "2. If 'typeNames' is omitted: Returns a Federated Manifest—a high-level summary of connected nodes, their capabilities, and available domain entities (not the full schema). " +
+    "2. If 'filter' is provided (without 'typeNames'): Searches the manifest for mutations and types (including Input/Payload/Enum types) matching the keyword. " +
+    "3. If both are omitted: Returns a compact Federated Manifest—a high-level summary of connected nodes, grouped capabilities, and core domain entities. " +
     "Use this to navigate the federated graph topology before executing queries.",
     {
         typeNames: z.array(z.string()).optional().describe(
@@ -1053,7 +1195,8 @@ registerTool(
         ),
         typeDepth: z.coerce.number().min(0).max(5).optional().describe("Depth of nested fields to retrieve (0 to 5, default: 2)"),
         endpoint: z.string().optional().describe("Optional target GraphQL HTTP/HTTPS URL to dynamically switch endpoint before execution."),
-        headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the introspection request (e.g. '{\"Authorization\": \"Bearer token\"}').")
+        headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the introspection request (e.g. '{\"Authorization\": \"Bearer token\"}')."),
+        filter: z.string().optional().describe("Case-insensitive substring filter to search specific mutations and types (including Input/Enum/Scalar types) in the manifest.")
     }, 
     introspectHandler,
     {

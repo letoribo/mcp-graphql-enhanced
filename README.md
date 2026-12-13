@@ -11,16 +11,16 @@ An **enhanced MCP (Model Context Protocol) server for GraphQL** that fixes real-
 #### 💡 Why do you need it?
 If you have ever seen the `<error>Tool result is too large</error>` while trying to introspect your API, you are already hitting the limits of standard MCP implementations. Here is why `mcp-graphql-enhanced` is a practical choice for professional environments:
 
-* **Avoid the 1MB Ceiling:** It shifts the responsibility for scope from the server to the caller. Instead of a unilateral "everything or nothing" dump, you get granular control via `typeNames` and `typeDepth` parameters.
-* **Surgical Precision:** You can selectively introspect only the nodes you need (e.g., `Repository`, `User`, or `Message`), keeping your context window clean and your LLM focused.
+* **Avoid the 1MB Ceiling:** It shifts the responsibility for scope from the server to the caller. Instead of a unilateral "everything or nothing" dump, you get a **compact domain manifest** (collapsing boilerplate `Input`/`Enum`/`Scalar` types and grouping large mutation sets by verb) plus granular control via `filter`, `typeNames`, and `typeDepth`.
+* **Surgical Precision:** Search across root queries, mutations, and `Type.field` paths with `filter` (prioritizing core domain entities), or selectively introspect only the nodes you need (`Repository`, `User`, `Message`), keeping your context window clean and your LLM focused.
 * **Predictability over Immunity:** It doesn't promise "unlimited" capacity—it promises predictability. In enterprise systems, you need a tool that lets you navigate the graph surgically and fail predictably if you overstep, rather than a "black box" that dies on you the moment the schema grows.
 
-> **Demonstration (Scoped Introspection):** See a real-world diagnostic test against the GitHub API that compares scoped and monolithic introspection:
-> 🔗 Diagnostic Case Study: Scoped vs. Monolithic Introspection ([Shared Chat](https://claude.ai/share/5b845f72-809a-42ee-8083-361314126069))
+> **Demonstration (Side-by-Side Task & Transport Token Benchmark — `v5.2.0`):** See a live A/B comparison against the official GitHub MCP server on `letoribo/mcp-graphql-enhanced` (`~714` vs. `~59,718` estimated `tools/list` transport tokens — **84× smaller**):
+> 🔗 Side-by-Side Benchmark & Transport Trace ([Shared Chat](https://claude.ai/share/66cacdeb-abbf-4be5-a5ec-dca5378d35af))
 
-* **Constant Footprint vs. Tool Explosion:** Static REST-wrapped MCP servers face an inherent completeness paradox—exposing dozens of hand-crafted tools consumes tens of thousands of tokens on `tools/list` while still leaving large parts of the underlying API unreachable. With zero API-specific wrapper code, `mcp-graphql-enhanced` exposes **100% of any GraphQL schema** through just two primitives (`introspect-schema` + `query-graphql`) at a fixed ~570-token startup cost, and automatically supports new fields the moment the upstream schema evolves.
+* **Constant Footprint vs. Tool Explosion:** Static REST-wrapped MCP servers face an inherent completeness paradox—exposing dozens of hand-crafted tools consumes tens of thousands of transport tokens on `tools/list` while still leaving large parts of the underlying API unreachable. With zero API-specific wrapper code, `mcp-graphql-enhanced` exposes **100% of any GraphQL schema** through just two primitives (`introspect-schema` + `query-graphql`) at a fixed **~714-token** `tools/list` transport footprint in `v5.2.0` (up from ~568 tokens in `v4.x` after adding multi-node federation and manifest `filter` controls), and automatically supports new fields the moment the upstream schema evolves.
 
-> **Demonstration (Full-Graph Coverage & Token Overhead):** Compare a fixed two-tool GraphQL approach against static REST tool catalogs on live GitHub API workloads:
+> **Demonstration (Full-Graph Coverage & Maintainer Discussion — `v4.x`):** Compare the two-tool GraphQL approach (`v4.x`) against static REST tool catalogs on live GitHub API workloads, including architectural feedback from GitHub MCP maintainer `@SamMorrowDrums`:
 > 🔗 Context Window & Token Overhead Benchmark ([GitHub Discussion #3891](https://github.com/github/github-mcp-server/discussions/3891))
 
 ## 💬 Community & Support
@@ -39,11 +39,19 @@ This is the best place to share feedback, report issues, or suggest new "enhance
 * ✅ **Dual Transport** — Supports both **STDIO** (for local CLI/client tools) and **HTTP/JSON-RPC** (for external/browser clients).
 * ✅ **Dynamic headers** — pass `Authorization`, `X-API-Key`, etc., via tool arguments (no config restarts)
 * ✅ **Robust variables parsing** — fixes `“Query variables must be a null or an object”` error
-* ✅ **Smart introspection** — supports filtered requests (via typeNames) and recursive depth control (via typeDepth) to minimize LLM context noise and optimize schema exploration.
+* ✅ **Smart introspection** — returns a compact domain manifest (grouping mutations by verb and collapsing boilerplate `Input`/`Enum`/`Scalar` types), supports keyword search across queries, mutations, and `Type.field` paths (via `filter`), selective SDL retrieval (via `typeNames`), and recursive depth control (via `typeDepth`).
 * ✅ **Full MCP compatibility** — works with **Claude Desktop**, **Groq Desktop**, **Google Antigravity**, **Glama**, **Gemini CLI**, **Hermes Agent** and any standard MCP client
 * ✅ **Secure by default** — mutations disabled unless explicitly enabled
 * ✅ **Dynamic Schema Evolution** — Smart diagnostics and gap analysis for servers that regenerate GraphQL types on-the-fly (like Neo4j).
 * ✅ **Deep Observability** — Automatic Cypher extraction and cleaning from GraphQL extensions.
+
+### 🔍 Compact Domain Manifest & Substring Filtering (`v5.2.0+`)
+
+When introspecting massive schemas (like GitHub's 1MB+ GraphQL API) or federated multi-node setups, calling `introspect-schema` without arguments returns a **token-efficient domain overview** instead of dumping thousands of boilerplate types:
+* **Action-Grouped Mutations:** Large mutation sets are grouped by verb prefix (`update* (72), create* (34), delete* (30)...`).
+* **Domain-First Entity Filtering:** `Input`, `Enum`, `Scalar`, and high-frequency suffix groups (`*Payload`, `*Edge`, `*Connection`) are collapsed out of the initial overview while remaining fully queryable.
+* **Targeted Substring Search (`filter`):** Pass `filter: "<keyword>"` (e.g., `filter: "discussion"`) to search across root queries, mutations, types, and `Type.field` paths—with core domain entities ranked first.
+* **Deterministic Conflict Disambiguation:** Overlapping type names across federated endpoints (such as `User` or `Repository`) are automatically separated by origin node (`User_from_localhost_6274`, `User_from_localhost_6275`) with `_meta.origin_node` attribution.
 
 ## 🔥 Dynamic Endpoint Switching
 The bridge allows LLMs or clients to dynamically target different GraphQL endpoints at runtime within a single session without requiring server restarts or configuration changes.
@@ -75,8 +83,8 @@ The server operates as a Federated GraphQL Gateway capable of querying multiple 
 * **Bypass Free Tier Limits**: Useful for Free Tier cloud databases (for example Neo4j Aura). Data can be distributed across multiple instances while remaining queryable through a single federated gateway.
 
 #### Proof of Concept:
-See a real-world demonstration of the federated query synthesis in action, where the agent aggregates live Discord data with historical Neo4j insights:
-🔗 Live Federation Analysis ([Shared Chat](https://claude.ai/share/69a1f8dc-10f0-4c5b-bfe2-267f1294851a))
+See a real-world demonstration of multi-node federated orchestration in action, where Claude Desktop executes a cross-API workflow (`GitHub Discussions` + `Discord`) through a credential-free `stdio` umbrella gateway:
+🔗 **[Zero-Trust Federated GraphQL Proxy (GitHub + Discord)](https://github.com/letoribo/mcp-graphql-enhanced/discussions/7)** — Live video recording and unedited Claude Desktop trace with zero auth tokens in `claude_desktop_config.json`.
 
 #### 💡 Use Case: Bridging WSL and Windows (PowerShell)
 A common challenge for Windows developers is the network isolation between the Windows Subsystem for Linux (WSL) and the host OS. This feature allows you to bridge these two worlds into a "Unified Nervous System".  
@@ -213,6 +221,21 @@ curl -X POST http://localhost:6274/mcp \
   "id": 5
 }'
 
+# Substring Search Across Manifest (`filter`)
+curl -X POST http://localhost:6274/mcp \
+-H "Content-Type: application/json" \
+-d '{
+  "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "introspect-schema",
+    "arguments": {
+      "filter": "discussion"
+    }
+  },
+  "id": 6
+}'
+
 curl -X POST http://localhost:6274/mcp \
   -H "Content-Type: application/json" \
   -d '{
@@ -224,7 +247,7 @@ curl -X POST http://localhost:6274/mcp \
         "query": "{ guildChannels(guild_id: \"1312302100125843476\") { name id topic } }"
       }
     },
-    "id": 6
+    "id": 7
   }'
 
 # Executing query with dynamic endpoint switching
@@ -240,7 +263,7 @@ curl -X POST http://localhost:6274/mcp \
         "query": "{ getGuilds { name } }"
       }
     },
-    "id": 7
+    "id": 8
   }'
 
 # Targeted introspection with depth control and dynamic endpoint switching
@@ -257,7 +280,7 @@ curl -X POST http://localhost:6274/mcp \
         "typeDepth": 1
       }
     },
-    "id": 8
+    "id": 9
   }'
 ```
  (using port 6275 if 6274 was busy)
@@ -499,14 +522,15 @@ Ever wished your GraphQL queries generated inside Claude Desktop or Antigravity 
 - **graphql-schema**: The server exposes the GraphQL schema as a resource that clients can access. This is either the local schema file, a schema file hosted at a URL, or based on an introspection query.
 ## Available Tools
 The server provides two main tools:
-1. **introspect-schema**: Retrieves the GraphQL schema or a subset. Use this first to understand the graph structure.
+1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts full SDL definitions for specific types. Use this first to navigate the graph structure.
   - ***Arguments:***
-    - `typeNames` *(optional, array)*: List of specific types to introspect (e.g., `["User", "Message"]`). Reduces noise by returning only relevant parts of the graph.
+    - `filter` *(optional, string)*: Case-insensitive substring filter to search matching root queries, mutations, types, and `Type.field` paths in the manifest (prioritizing core domain entities).
+    - `typeNames` *(optional, array)*: List of specific types or root fields to introspect (e.g., `["User", "Message"]`, max 20). Returns detailed SDL definitions and automatically disambiguates overlapping type names across federated nodes (`<Type>_from_<origin>`).
     - `typeDepth` *(optional, number)*: Controls the recursion level of nested fields (Default: `2`). 
       > **Note:** `typeDepth` is only functional when `typeNames` is provided to narrow the scope.
     - `endpoint` *(optional, string)*: Target GraphQL HTTP/HTTPS URL to dynamically switch endpoint on the fly before executing introspection.
     - `headers` *(optional, string)*: JSON stringified object of custom HTTP headers (e.g., `'{"Authorization": "Bearer token"}'`).
-    - **Note:** Filtered introspection (`typeNames` and `typeDepth`) works across live endpoints, standalone SDL files (`SCHEMA`), and hybrid `SCHEMA` + `ENDPOINT` setups.
+    - **Note:** Compact manifest discovery, `filter`, and scoped introspection (`typeNames` and `typeDepth`) work across live endpoints, standalone SDL files (`SCHEMA`), and hybrid `SCHEMA` + `ENDPOINT` setups.
 2. **query-graphql**: Execute GraphQL queries against the endpoint. By default, mutations are disabled unless `ALLOW_MUTATIONS` is set to `true`.
   - ***Arguments:***
     - `query` *(required, string)*: The GraphQL query or mutation string.
