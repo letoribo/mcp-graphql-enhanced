@@ -1550,22 +1550,20 @@ async function main() {
         start(env.MCP_PORT);
     }
 
-    const safeEndpointsList = env.ENDPOINT
-        ? env.ENDPOINT.split(',').map(u => sanitizeUrlForLog(u.trim())).join(', ')
-        : "";
-    const safeSchemaSource = env.SCHEMA
-        ? (isRemoteSdl ? sanitizeUrlForLog(env.SCHEMA) : path.basename(env.SCHEMA))
-        : "";
+    const endpointCount = env.ENDPOINT
+        ? env.ENDPOINT.split(',').map(u => u.trim()).filter(Boolean).length
+        : 0;
+    const hasSchema = Boolean(env.SCHEMA && env.SCHEMA.trim().length > 0);
 
-    const bootSource = (safeSchemaSource && safeEndpointsList)
-        ? `hybrid (${sdlMode}: ${safeSchemaSource} -> ${safeEndpointsList})`
-        : safeEndpointsList
-            ? safeEndpointsList
-            : safeSchemaSource
-                ? `${sdlMode} (${safeSchemaSource})`
+    const bootMode = (hasSchema && endpointCount > 0)
+        ? `hybrid (${sdlMode} + ${endpointCount} remote node${endpointCount > 1 ? 's' : ''})`
+        : endpointCount > 0
+            ? `federated (${endpointCount} remote node${endpointCount > 1 ? 's' : ''})`
+            : hasSchema
+                ? `${sdlMode} (standalone)`
                 : "safe-defaults (offline mode)";
 
-    console.error(`[BOOT] Initializing schema sync for: ${bootSource}`);
+    console.error(`[BOOT] Initializing schema sync in ${bootMode} mode`);
     getSchema(true).catch(err => console.error(`[BOOT-WARN] Initial sync failed: ${err.message}`));
 }
 
