@@ -1512,7 +1512,10 @@ async function main() {
         const bindHost = resolveBindHost({ portEnv: process.env.PORT, inDocker: isDocker() });
         const httpSrv = http.createServer((req, res) => handleHttpRequest(req, res, bindHost));
 
+        const safeBindLabel = isLoopbackBind(bindHost) ? "127.0.0.1" : "0.0.0.0";
+
         const start = (port: number) => {
+            const safePort = Math.max(1024, Math.min(65535, Math.trunc(Number(port)) || 6274));
             httpSrv.removeAllListeners('error');
             httpSrv.removeAllListeners('listening');
 
@@ -1520,12 +1523,12 @@ async function main() {
                 if (e.code === 'EADDRINUSE') {
                     if (isDocker()) {
                         // Port incrementing is ineffective inside Docker due to fixed host mapping (-p)
-                        console.error(`[FATAL] Port ${port} is already in use. Port fallback is disabled in Docker. Exiting...`);
+                        console.error(`[FATAL] Port ${safePort} is already in use. Port fallback is disabled in Docker. Exiting...`);
                         process.exit(1);
                     } else {
                         // Running natively on host: fall back to the next available port
-                        console.error(`[WARN] Port ${port} is in use. Trying ${port + 1}...`);
-                        httpSrv.close(() => start(port + 1));
+                        console.error(`[WARN] Port ${safePort} is in use. Trying ${safePort + 1}...`);
+                        httpSrv.close(() => start(safePort + 1));
                     }
                 } else {
                     console.error(`[FATAL] Server error: ${e.message}`);
@@ -1533,12 +1536,13 @@ async function main() {
                 }
             });
 
-            httpSrv.listen(port, bindHost, () => {
+            httpSrv.listen(safePort, bindHost, () => {
                 const address = httpSrv.address();
-                const actualPort = typeof address === 'object' && address ? address.port : port;
-                console.error(`[SYSTEM] Federated Bridge active on ${bindHost}:${actualPort}`);
+                const rawActualPort = typeof address === 'object' && address ? address.port : safePort;
+                const actualPort = Math.trunc(Number(rawActualPort)) || safePort;
+                console.error(`[SYSTEM] Federated Bridge active on ${safeBindLabel}:${actualPort}`);
                 if (!isLoopbackBind(bindHost)) {
-                    console.error(`[WARN] HTTP bound publicly on ${bindHost} with no inbound auth. Put access control in front (platform auth / private network).`);
+                    console.error(`[WARN] HTTP bound publicly on ${safeBindLabel} with no inbound auth. Put access control in front (platform auth / private network).`);
                 }
                 console.error(`📡 MCP Endpoint: http://localhost:${actualPort}/mcp`);
                 if (process.env.ENABLE_HTTP === "true") {
