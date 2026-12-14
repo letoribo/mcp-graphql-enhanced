@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP GraphQL Enhanced — Live Schema Compressor & Token Calculator</title>
+  <style>
+    :root {
+      --bg: #0d1117; --card: #161b22; --border: #30363d;
+      --text: #e6edf3; --muted: #8b949e; --accent: #2ea44f; --blue: #58a6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5; padding: 24px;
+    }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .badge { background: rgba(46, 164, 79, 0.15); color: #3fb950; border: 1px solid rgba(46, 164, 79, 0.4); padding: 4px 10px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    input, textarea {
+      background: var(--bg); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem;
+    }
+    input[type="text"] { flex: 1; min-width: 260px; }
+    button {
+      background: var(--accent); color: #fff; border: none; padding: 8px 16px;
+      border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.9rem;
+    }
+    button.secondary { background: #21262d; border: 1px solid var(--border); color: var(--text); }
+    button:hover { opacity: 0.9; }
+    .presets { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; font-size: 0.85rem; color: var(--muted); }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .metric-box { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+    .metric-val { font-size: 1.35rem; font-weight: 700; color: var(--blue); }
+    .metric-val.green { color: #3fb950; }
+    .metric-label { font-size: 0.8rem; color: var(--muted); }
+    pre {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 14px;
+      overflow-x: auto; font-size: 0.85rem; max-height: 460px; white-space: pre-wrap; margin: 0;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 800px) { .grid-2 { grid-template-columns: 1fr; } }
+    a { color: var(--blue); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>⚡ mcp-graphql-enhanced — Live Schema Compressor</h1>
+        <div style="color: var(--muted); font-size: 0.9rem;">Zero-backend browser playground for Progressive Schema Disclosure (v5.2.1)</div>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <span class="badge">🌱 Green AI · -98% Token Overhead</span>
+        <a id="repoLink" href="https://github.com/letoribo/mcp-graphql-enhanced" target="_blank">GitHub ↗</a>
+      </div>
+    </header>
+
+    <div class="card">
+      <div class="presets">
+        <span>Quick public endpoints:</span>
+        <button class="secondary" data-preset="countries">Countries API</button>
+        <button class="secondary" data-preset="rickandmorty">Rick & Morty</button>
+        <button class="secondary" data-preset="spacex">SpaceX</button>
+        <button class="secondary" data-preset="anilist">AniList</button>
+      </div>
+      <div class="row">
+        <input id="endpoint" type="text" placeholder="https://trevorblades.com" />
+        <button id="runBtn">Introspect & Compress</button>
+      </div>
+      <details>
+        <summary style="cursor:pointer; color: var(--muted); font-size: 0.85rem;">Optional HTTP Headers (JSON, runs locally in your browser — never sent anywhere else)</summary>
+        <textarea id="headers" rows="2" style="width:100%; margin-top:8px;" placeholder='{"Authorization": "Bearer YOUR_TOKEN"}'>{}</textarea>
+      </details>
+    </div>
+
+    <div class="metrics" id="metrics" style="display:none;">
+      <div class="metric-box">
+        <div class="metric-val" id="rawTokens">—</div>
+        <div class="metric-label">Raw Introspection JSON (~tokens)</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-val" id="sdlTokens">—</div>
+        <div class="metric-label">Full Printed SDL (~tokens)</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-val green" id="manifestTokens">—</div>
+        <div class="metric-label">Compact Domain Manifest (~tokens)</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-val green" id="savingsPct">—</div>
+        <div class="metric-label">Context Reduction vs. Raw Schema</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <strong>1. Compact Manifest / Substring Filter</strong>
+          <input id="filterInput" type="text" placeholder='Filter (e.g. "country", "character")' style="min-width: 180px; flex: 0;" />
+        </div>
+        <pre id="manifestOut">Click "Introspect & Compress" to fetch and compress any live GraphQL schema...</pre>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <strong>2. Lean Type Inspector (typeNames)</strong>
+          <input id="typeInput" type="text" placeholder="Type name (e.g. Country)" style="min-width: 180px; flex: 0;" />
+        </div>
+        <pre id="typeOut">Enter any entity name from the manifest on the left to inspect its lean JSON definition...</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; align-items: center;">
+        <strong>Ready-to-Use Claude Desktop Config</strong>
+        <button class="secondary" id="copyBtn">Copy JSON</button>
+      </div>
+      <pre id="configOut"></pre>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
