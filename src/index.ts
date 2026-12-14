@@ -25,6 +25,15 @@ import { evaluateRequest, isLoopbackBind, resolveBindHost } from "./helpers/http
 import { fetchFollowingTrustedRedirects, isConfiguredEndpoint, parseEndpointList, selectOutboundHeaders, withoutBodyHeaders } from "./helpers/endpoint-scope.js";
 import path from "path";
 
+function sanitizeUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return "[invalid-url]";
+  }
+}
+
 /**
  * Retrieves the current version from package.json
  */
@@ -360,7 +369,7 @@ async function loadSchemas(
                         }
                     }
                 } catch (e: any) {
-                    console.warn(`[SYNC-WARN] Could not merge remote schema from ${primaryEndpoint}: ${e?.message || e}`);
+                    console.warn(`[SYNC-WARN] Could not merge remote schema from ${sanitizeUrlForLog(primaryEndpoint)}: ${e?.message || e}`);
                 }
             }
             const localSchema = buildASTSchema(gqlParse(mergedSDL));
@@ -415,8 +424,10 @@ async function loadSchemas(
                                 body: JSON.stringify({ query: queryStr })
                             });
 
+                            const safeUrl = sanitizeUrlForLog(url);
+
                             if (!res.ok) {
-                                console.warn(`[SYNC-WARN] POST returned HTTP ${res.status} from ${url}. Retrying with GET fallback...`);
+                                console.warn(`[SYNC-WARN] POST returned HTTP ${res.status} from ${safeUrl}. Retrying with GET fallback...`);
                                 const getUrl = `${url}?query=${encodeURIComponent(queryStr.replace(/\s+/g, ' ').trim())}`;
                                 // Same header policy as the POST (headers were selected for url)
                                 res = await scopedFetch(getUrl, {
@@ -426,48 +437,49 @@ async function loadSchemas(
                             }
 
                             if (!res.ok) {
-                                console.error(`[SYNC-WARN] HTTP ${res.status} from ${url}`);
+                                console.error(`[SYNC-WARN] HTTP ${res.status} from ${safeUrl}`);
                                 return null;
                             }
 
                             const json: any = await res.json();
 
                             if (json?.errors?.length) {
-                                console.error(`[SYNC-WARN] GraphQL errors from ${url}:`, json.errors[0]?.message);
+                                console.error(`[SYNC-WARN] GraphQL errors from ${safeUrl}:`, json.errors[0]?.message);
                                 return null;
                             }
 
                             if (!json?.data) {
-                                console.error(`[SYNC-WARN] No data in response from ${url}`);
+                                console.error(`[SYNC-WARN] No data in response from ${safeUrl}`);
                                 return null;
                             }
 
                             return json.data;
                         } catch (err: any) {
-                            console.error(`[SYNC-WARN] Fetch attempt failed for ${url}:`, err?.message || err);
+                            console.error(`[SYNC-WARN] Fetch attempt failed for ${sanitizeUrlForLog(url)}:`, err?.message || err);
                             return null;
                         }
                     };
 
+                    const safeEndpointUrl = sanitizeUrlForLog(url);
                     let introspectionData = await fetchIntrospection(getSafeIntrospectionOptions(5));
 
                     if (!introspectionData) {
-                        console.error(`[SYNC-INFO] Retrying ${url} with standard introspection query...`);
+                        console.error(`[SYNC-INFO] Retrying ${safeEndpointUrl} with standard introspection query...`);
                         introspectionData = await fetchIntrospection();
                     }
 
                     if (!introspectionData) {
-                        console.error(`[SYNC-INFO] Retrying ${url} with minimal GraphQL v14 query...`);
+                        console.error(`[SYNC-INFO] Retrying ${safeEndpointUrl} with minimal GraphQL v14 query...`);
                         introspectionData = await fetchIntrospection(undefined, true);
                     }
 
                     if (!introspectionData) {
-                        console.error(`[SYNC-INFO] Retrying ${url} without directives introspection...`);
+                        console.error(`[SYNC-INFO] Retrying ${safeEndpointUrl} without directives introspection...`);
                         introspectionData = await fetchIntrospection(undefined, true, true);
                     }
 
                     if (!introspectionData) {
-                        console.error(`[SYNC-WARN] Skipping ${url}: Unable to fetch valid introspection data.`);
+                        console.error(`[SYNC-WARN] Skipping ${safeEndpointUrl}: Unable to fetch valid introspection data.`);
                         return null;
                     }
 
@@ -517,7 +529,7 @@ async function loadSchemas(
 
                     return schemaInstance;
                 } catch (e: any) {
-                    console.error(`[SYNC-WARN] Failed to reach ${url}: ${e?.message || e}`);
+                    console.error(`[SYNC-WARN] Failed to reach ${sanitizeUrlForLog(url)}: ${e?.message || e}`);
                     return null;
                 }
             }));
@@ -1538,12 +1550,19 @@ async function main() {
         start(env.MCP_PORT);
     }
 
-    const bootSource = (env.SCHEMA && env.ENDPOINT)
-        ? `hybrid (${sdlMode}: ${env.SCHEMA} -> ${env.ENDPOINT})`
-        : env.ENDPOINT
-            ? env.ENDPOINT
-            : env.SCHEMA
-                ? `${sdlMode} (${env.SCHEMA})`
+    const safeEndpointsList = env.ENDPOINT
+        ? env.ENDPOINT.split(',').map(u => sanitizeUrlForLog(u.trim())).join(', ')
+        : "";
+    const safeSchemaSource = env.SCHEMA
+        ? (isRemoteSdl ? sanitizeUrlForLog(env.SCHEMA) : path.basename(env.SCHEMA))
+        : "";
+
+    const bootSource = (safeSchemaSource && safeEndpointsList)
+        ? `hybrid (${sdlMode}: ${safeSchemaSource} -> ${safeEndpointsList})`
+        : safeEndpointsList
+            ? safeEndpointsList
+            : safeSchemaSource
+                ? `${sdlMode} (${safeSchemaSource})`
                 : "safe-defaults (offline mode)";
 
     console.error(`[BOOT] Initializing schema sync for: ${bootSource}`);

@@ -162,9 +162,18 @@ export function isQueryRelevantToNode(parsedQuery: any, nodeMeta: any): boolean 
     const hasRootFieldMatch = rootFields.length > 0;
     const hasEntityMatch = requestedFields.some(field => entities.has(field) || mutations.has(field));
 
-    if (nodeMeta.endpoint.includes('github.com') && requestedFields.includes('search')) {
+    let isGitHubHost = false;
+    try {
+        const hostname = new URL(nodeMeta.endpoint).hostname.toLowerCase();
+        isGitHubHost = hostname === 'github.com' || hostname.endsWith('.github.com');
+    } catch {
+        isGitHubHost = false;
+    }
+
+    if (isGitHubHost && requestedFields.includes('search')) {
         return true;
     }
+
 
     return hasEntityMatch || hasRootFieldMatch;
 }
