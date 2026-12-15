@@ -26,6 +26,7 @@ const {
 } = graphqlMod;
 
 const PRESETS = {
+  neo4j: new Array("https:/", "paradiddles-system.vercel.app", "api", "graphql").join("/"),
   countries: new Array("https:/", "countries.trevorblades.com", "graphql").join("/"),
   rickandmorty: new Array("https:/", "rickandmortyapi.com", "graphql").join("/"),
   spacex: new Array("https:/", "spacex-production.up.railway.app", "").join("/"),
@@ -276,10 +277,27 @@ async function runIntrospection() {
   }
 }
 
+const endpointInput = document.getElementById("endpoint");
+
+function syncActivePreset(currentUrl) {
+  const normalized = (currentUrl || "").trim().replace(/\/+$/, "");
+  document.querySelectorAll("button[data-preset]").forEach((btn) => {
+    const key = btn.getAttribute("data-preset");
+    const presetUrl = (PRESETS[key] || "").trim().replace(/\/+$/, "");
+    btn.classList.toggle("active", Boolean(normalized) && normalized === presetUrl);
+  });
+}
+
+endpointInput.addEventListener("input", () => syncActivePreset(endpointInput.value));
+
 document.querySelectorAll("button[data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.getElementById("endpoint").value = PRESETS[btn.dataset.preset];
-    runIntrospection();
+    const key = btn.getAttribute("data-preset");
+    if (PRESETS[key]) {
+      endpointInput.value = PRESETS[key];
+      syncActivePreset(endpointInput.value);
+      runIntrospection();
+    }
   });
 });
 
@@ -289,8 +307,10 @@ document.getElementById("typeInput").addEventListener("input", renderType);
 document.getElementById("headers").addEventListener("input", updateConfigSnippet);
 document.getElementById("copyBtn").addEventListener("click", () => {
   navigator.clipboard.writeText(document.getElementById("configOut").textContent);
-	alert("Claude Desktop config copied!");
+  alert("Claude Desktop config copied!");
 });
-document.getElementById("endpoint").value = PRESETS.countries;
+
+endpointInput.value = PRESETS.countries;
+syncActivePreset(endpointInput.value);
 updateConfigSnippet();
 runIntrospection();

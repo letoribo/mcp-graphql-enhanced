@@ -33,6 +33,12 @@
     button.secondary { background: #21262d; border: 1px solid var(--border); color: var(--text); }
     button:hover { opacity: 0.9; }
     .presets { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; font-size: 0.85rem; color: var(--muted); }
+    .presets button { padding: 4px 10px; font-size: 0.8rem; transition: all 0.15s ease; }
+    .presets button.active {
+      background: rgba(88, 166, 255, 0.15);
+      border-color: var(--blue);
+      color: var(--blue);
+    }
     .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .metric-box { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
     .metric-val { font-size: 1.35rem; font-weight: 700; color: var(--blue); }
@@ -63,6 +69,7 @@
     <div class="card">
       <div class="presets">
         <span>Quick public endpoints:</span>
+        <button class="secondary" data-preset="neo4j">Neo4j GraphQL v7</button>
         <button class="secondary" data-preset="countries">Countries API</button>
         <button class="secondary" data-preset="rickandmorty">Rick & Morty</button>
         <button class="secondary" data-preset="spacex">SpaceX</button>
