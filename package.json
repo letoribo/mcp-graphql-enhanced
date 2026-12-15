@@ -45,7 +45,7 @@
 		"zod-to-json-schema": "^3.25.1"
 	},
 	"devDependencies": {
-		"@graphql-tools/schema": "^10.0.23",
+		"@graphql-tools/schema": "^11.0.10",
 		"@types/node": "^24.19.4",
 		"@types/yargs": "17.0.33",
 		"esbuild": "^0.28.2",
