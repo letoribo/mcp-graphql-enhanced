@@ -877,11 +877,10 @@ registerTool(
     registeredToolsMetadata, 
     "query-graphql", 
     "Execute GraphQL operations (queries and mutations) against the federated system. " +
-    "WARNING: This tool performs remote operations. 'Mutation' operations will modify persistent state; " +
-    "execute these only when a state change is intended. " +
-    "Prerequisites: Verify schema structure using 'introspect-schema' before executing complex queries. " +
-    "Security: Inherits environment-based authentication. " +
-    "Returns: A JSON object containing the execution result ('data') or a list of 'errors' in case of failure.",
+    "WARNING: 'Mutation' operations modify persistent state and require ALLOW_MUTATIONS=true on the server. " +
+    "Parameters: 'query' accepts a valid GraphQL document string; 'variables' and 'headers' must be JSON-encoded object strings (runtime 'headers' apply to this call only without overriding server CSRF/auth defaults); 'endpoint' accepts a single URL or comma-separated URLs to override the default ENDPOINT for this request only (without mutating global state). " +
+    "Prerequisites: Verify schema structure using 'introspect-schema' first. " +
+    "Returns: JSON with 'meta' (nodes_queried, nodes_responding), deduplicated 'data', and 'errors'—in multi-node mode, partial results are preserved if one node returns field errors while another succeeds.",
     {
         query: z.string().describe("The GraphQL query or mutation string. Example: 'query { guilds { id name } }'."),
         variables: z.string().optional().describe("JSON stringified object of variables. Example: '{\"id\": \"123\"}'."),
@@ -1207,13 +1206,12 @@ registerTool(
     toolHandlers, 
     registeredToolsMetadata, 
     "introspect-schema", 
-    "Retrieve GraphQL schema details or system manifest. " +
-    "READ-ONLY: Non-destructive metadata discovery. " +
-    "Usage: " +
-    "1. If 'typeNames' is provided: Returns a compact JSON definition map for the requested types or root fields, including field types, arguments, and nested relations. " +
-    "2. If 'filter' is provided (without 'typeNames'): Searches the manifest for mutations and types (including Input/Payload/Enum types) matching the keyword. " +
-    "3. If both are omitted: Returns a compact Federated Manifest—a high-level summary of connected nodes, grouped capabilities, and core domain entities. " +
-    "Use this to navigate the federated graph topology before executing queries.",
+    "Retrieve GraphQL schema details or system manifest (READ-ONLY, non-destructive metadata discovery). " +
+    "Modes & Precedence: " +
+    "1. 'typeNames' provided (array of up to 20 exact type names): Returns a compact JSON definition map with field types, arguments, and nested relations; 'typeDepth' (integer 0–5, default: 2; 1 = flat scalar fields) controls recursion and is rejected if passed without 'typeNames'. " +
+    "2. 'filter' provided (without 'typeNames'): Case-insensitive substring search across queries, mutations, entity names, and fields. " +
+    "3. Both omitted: Returns a compact Federated Manifest of connected nodes, grouped capabilities, and core entities. " +
+    "Endpoint & Auth Semantics: 'endpoint' overrides the default ENDPOINT for this call only (falls back to built-in offline schema if neither is set); 'headers' accepts a JSON-encoded object string for per-call auth without mutating cached server credentials. Returns validation errors if limits are exceeded or introspection fails.",
     {
         typeNames: z.array(z.string()).optional().describe(
             "List of specific GraphQL type names to introspect (max 20 types per request). " +
