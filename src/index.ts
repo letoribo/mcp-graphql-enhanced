@@ -695,7 +695,12 @@ export const queryGraphqlHandler = async ({
                 // console.log(`[Router] URL: ${url}, Schema found:`, !!nodeSchema, nodeSchema === cachedSchemaObject ? "(FALLBACK TO DEFAULT)" : "(NODE-SPECIFIC)");
 
                 const prunedAST = pruneASTForSchema(parsedQuery, nodeSchema);
-                // console.log(`[Router] Original vs Pruned length for ${url}:`, print(parsedQuery).length, "->", print(prunedAST).length);
+                const hasAnySelection = prunedAST.definitions.some(
+                    (d: any) => d.kind === 'OperationDefinition' && d.selectionSet && d.selectionSet.selections.length > 0
+                );
+                if (!hasAnySelection) {
+                    throw new Error(`No requested fields are supported by node ${sanitizeUrlForLog(url)}`);
+                }
                 const nodeSpecificQuery = print(prunedAST);
 
                 // 🛡️ GUARANTEED Apollo CSRF & JSON headers
@@ -782,7 +787,12 @@ export const queryGraphqlHandler = async ({
             .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
             .map(r => r.value);
 
-        if (successes.length === 0) throw new Error("Execution failed on all available nodes.");
+        if (successes.length === 0) {
+            const firstFailure = executeResults.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+            const reason = firstFailure?.reason;
+            const detail = reason instanceof Error ? `${reason.message} (${reason.stack?.split('\n')[1]?.trim() || ''})` : String(reason);
+            throw new Error(`Execution failed on all available nodes: ${detail}`);
+        }
 
         // Accept the node if it has a data field (even if there are field validation schema errors)
         const validNodes = successes.filter(s => {

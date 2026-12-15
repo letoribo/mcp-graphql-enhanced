@@ -12,6 +12,7 @@ function unwrapType(type: any): any {
  * Universally prunes any GraphQL AST to match a specific node's schema.
  */
 export function pruneASTForSchema(parsedQuery: DocumentNode, schema: GraphQLSchema): DocumentNode {
+    if (!schema || typeof schema.getQueryType !== 'function') return parsedQuery;
     const queryType = schema.getQueryType();
     const mutationType = schema.getMutationType();
     const subscriptionType = schema.getSubscriptionType();
