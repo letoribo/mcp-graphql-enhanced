@@ -1,6 +1,6 @@
 const CDN_URLS = new Array(
-  new Array("https:/", "cdn.jsdelivr.net", "npm", "graphql@16.10.0", "+esm").join("/"),
-  new Array("https:/", "esm.sh", "graphql@16.10.0").join("/")
+  new Array("https:/", "cdn.jsdelivr.net", "npm", "graphql@17.1.0", "+esm").join("/"),
+  new Array("https:/", "esm.sh", "graphql@17.1.0").join("/")
 );
 
 let graphqlMod;
