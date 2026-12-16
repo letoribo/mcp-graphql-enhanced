@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import http, { IncomingMessage, ServerResponse } from "node:http";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate  } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { parse } from "graphql/language";
 import z from "zod";
@@ -1353,19 +1353,40 @@ registerTool(
 registerPrompt(server, "system-health", "Check status of all nodes", "Perform a simple __typename query on all endpoints.");
 
 // --- RESOURCE REGISTRY ---
-const readManifestResource = async () => {
-    const res = await introspectHandler({});
-    const text = Array.isArray(res.content) ? res.content[0]?.text || "" : "";
+async function buildManifestFromUrl(url: URL) {
+    const filter = url.searchParams.get("filter") || undefined;
+    const endpoint = url.searchParams.get("endpoint") || undefined;
+    const typeNamesParam = url.searchParams.get("typeNames");
+    const typeNames = typeNamesParam
+        ? typeNamesParam.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined;
+    const typeDepthParam = url.searchParams.get("typeDepth");
+    const typeDepth = typeDepthParam !== null ? Number(typeDepthParam) : undefined;
+
+    const manifestRes = await introspectHandler({ filter, endpoint, typeNames, typeDepth });
+    const text = Array.isArray(manifestRes.content) ? manifestRes.content[0]?.text || "" : "";
+    const isJson = text.trimStart().startsWith("{") || text.trimStart().startsWith("[");
+
+    return {
+        text,
+        isJson,
+        isError: Boolean(manifestRes.isError),
+    };
+}
+
+async function readManifestResource(uri: URL = new URL("graphql://manifest")) {
+    const { text, isJson } = await buildManifestFromUrl(uri);
+
     return {
         contents: [
             {
-                uri: "graphql://manifest",
-                mimeType: "text/plain",
-                text
-            }
-        ]
+                uri: uri.toString(),
+                mimeType: isJson ? "application/json" : "text/plain",
+                text,
+            },
+        ],
     };
-};
+}
 
 server.registerResource(
     "federated-manifest",
@@ -1375,6 +1396,16 @@ server.registerResource(
         mimeType: "text/plain"
     },
     readManifestResource
+);
+
+server.registerResource(
+    "federated-manifest-filtered",
+    new ResourceTemplate("graphql://manifest{?typeNames,typeDepth,filter,endpoint}", { list: undefined }),
+    {
+        description: "Inspect specific GraphQL types, fields, and depth from the federated schema.",
+        mimeType: "application/json",
+    },
+    async (uri) => readManifestResource(uri)
 );
 
 let sessionMeta: Record<string, any> = {};
@@ -1500,6 +1531,22 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ status: 'ok', version: getVersion() }));
 
+            case '/manifest': {
+                try {
+                    const { text, isJson, isError } = await buildManifestFromUrl(url);
+
+                    res.writeHead(isError ? 400 : 200, {
+                        'Content-Type': isJson ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+                        'X-Content-Type-Options': 'nosniff',
+                        'Cache-Control': 'no-store'
+                    });
+                    return res.end(text);
+                } catch (err: any) {
+                    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+                    return res.end(`Failed to generate manifest: ${err.message}`);
+                }
+            }
+
             case '/endpoint-status':
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({
@@ -1595,18 +1642,48 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                 }
 
                 if (method === "resources/read") {
-                    if (params?.uri !== "graphql://manifest") {
+                    const rawUri = params?.uri ?? "";
+                    let parsedUri: URL;
+                    try {
+                        parsedUri = new URL(rawUri);
+                    } catch {
                         return sendJsonResponse(res, {
-                            jsonrpc: '2.0',
-                            id,
-                            error: { code: -32602, message: `Unknown resource URI: ${params?.uri}` }
+                        jsonrpc: '2.0',
+                        id,
+                        error: { code: -32602, message: `Invalid resource URI: ${rawUri}` }
                         }, 400);
                     }
-                    const resourceResult = await readManifestResource();
+
+                    if (parsedUri.protocol !== "graphql:" || parsedUri.hostname !== "manifest") {
+                        return sendJsonResponse(res, {
+                        jsonrpc: '2.0',
+                        id,
+                        error: { code: -32602, message: `Unknown resource URI: ${rawUri}` }
+                        }, 400);
+                    }
+
+                    const resourceResult = await readManifestResource(parsedUri);
                     return sendJsonResponse(res, {
                         jsonrpc: '2.0',
                         id,
                         result: resourceResult
+                    });
+                }
+
+                if (method === "resources/templates/list") {
+                    return sendJsonResponse(res, {
+                        jsonrpc: '2.0',
+                        id,
+                        result: {
+                            resourceTemplates: [
+                                {
+                                    uriTemplate: "graphql://manifest{?typeNames,typeDepth,filter,endpoint}",
+                                    name: "federated-manifest-filtered",
+                                    description: "Inspect specific GraphQL types, fields, and depth from the federated schema.",
+                                    mimeType: "application/json"
+                                }
+                            ]
+                        }
                     });
                 }
 

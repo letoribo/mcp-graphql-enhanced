@@ -129,6 +129,7 @@ This allows external systems, web applications, and direct `curl` commands to ac
 | **Endpoint** | **Method** | **Description** |
 | :--- | :--- | :--- |
 | `/graphiql` | `GET` | Human Interface: The visual GraphQL IDE. |
+| `/manifest` | `GET` | Browser-friendly Domain Manifest inspector (`text/plain` or `application/json`). Supports `?endpoint=`, `?filter=`, `?typeNames=`, and `?typeDepth=` query params. |
 | `/mcp` | `POST` | The main JSON-RPC 2.0 endpoint for tool execution. |
 | `/health` | `GET` | Simple health check, returns `{ status: 'ok' }`. |
 
@@ -550,6 +551,7 @@ Ever wished your GraphQL queries generated inside Claude Desktop or Antigravity 
 `@letoribo/mcp-graphql-enhanced` provides an HTTP/SSE bridge to [mcp-graphiql](https://github.com/letoribo/mcp-graphiql). Whenever your AI agent calls `query-graphql`, the payload streams instantly into an active GraphiQL tab, while `introspect-schema` hot-reloads and updates the Docs explorer in real time when switching endpoints.
 ## Resources (since v5.3.0)
 - **`graphql://manifest`** (`federated-manifest`, `text/plain`): Exposes the ultra-compact Federated Domain Manifest as a native MCP resource. Clients like Claude Desktop or Cursor can attach `@graphql://manifest` directly into the prompt context for zero-turn schema awareness (~98%+ smaller than raw introspection).
+- **HTTP Mirror (`GET /manifest`, since v5.4.0):** In dual-transport HTTP mode, the exact same manifest can be opened directly in any browser at `http://localhost:6274/manifest` (with optional `?endpoint=`, `?filter=`, `?typeNames=`, and `?typeDepth=` parameters).
 ## Available Tools
 The server provides two main tools:
 1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts lean JSON type definitions for specific types and root fields. Use this first to navigate the graph structure.
