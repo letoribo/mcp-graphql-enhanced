@@ -94,6 +94,44 @@ export function sanitizePublicEndpointUrl(rawUrl: string): string {
     return reconstructUntaintedUrl(`${parsed.origin}${parsed.pathname}${parsed.search}`);
 }
 
+const SAFE_LOG_CHARS = new Map<string, string>(
+    Array.from(`${SAFE_URL_CHARS} `).map(ch => [ch, ch])
+);
+
+function scrubLogString(value: string): string {
+    let out = "";
+    for (let i = 0; i < value.length; i++) {
+        const cleanChar = SAFE_LOG_CHARS.get(value[i]);
+        if (cleanChar !== undefined) {
+            out += cleanChar;
+        }
+    }
+    return out;
+}
+
+/**
+ * Strip credentials, query strings, and fragments from a URL before logging,
+ * reconstructing the result through the safe character lookup table.
+ */
+export function sanitizeUrlForLog(rawUrl: string): string {
+    try {
+        const parsed = new URL(rawUrl.trim());
+        return scrubLogString(`${parsed.origin}${parsed.pathname}`);
+    } catch {
+        return "[invalid-url]";
+    }
+}
+
+/**
+ * Redact embedded URLs (stripping query params/userinfo) and scrub log output
+ * from error messages or causes before printing to stderr.
+ */
+export function sanitizeErrorForLog(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err ?? "Unknown error");
+    const redacted = raw.replace(/https?:\/\/[^\s"'`)\]]+/gi, match => sanitizeUrlForLog(match));
+    return scrubLogString(redacted);
+}
+
 /**
  * Drop body-only headers so a POST's header set can be reused for a GET.
  */

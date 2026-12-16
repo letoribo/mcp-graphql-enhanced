@@ -22,17 +22,17 @@ import { registerPrompt } from "./helpers/prompt-registry.js";
 import { isQueryRelevantToNode, pruneASTForSchema } from "./helpers/routing.js";
 import { isDocker } from "./helpers/container.js";
 import { evaluateRequest, isLoopbackBind, resolveBindHost } from "./helpers/http-guard.js";
-import { fetchFollowingTrustedRedirects, isConfiguredEndpoint, parseEndpointList, selectOutboundHeaders, withoutBodyHeaders, sanitizePublicEndpointUrl } from "./helpers/endpoint-scope.js";
+import {
+    fetchFollowingTrustedRedirects,
+    isConfiguredEndpoint,
+    parseEndpointList,
+    selectOutboundHeaders,
+    withoutBodyHeaders,
+    sanitizePublicEndpointUrl,
+    sanitizeUrlForLog,
+    sanitizeErrorForLog
+} from "./helpers/endpoint-scope.js";
 import path from "path";
-
-function sanitizeUrlForLog(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return "[invalid-url]";
-  }
-}
 
 /**
  * Retrieves the current version from package.json
@@ -372,7 +372,7 @@ async function loadSchemas(
                         }
                     }
                 } catch (e: any) {
-                    console.warn(`[SYNC-WARN] Could not merge remote schema from ${sanitizeUrlForLog(primaryEndpoint)}: ${e?.message || e}`);
+                    console.warn(`[SYNC-WARN] Could not merge remote schema from ${sanitizeUrlForLog(primaryEndpoint)}: ${sanitizeErrorForLog(e)}`);
                 }
             }
             const localSchema = buildASTSchema(gqlParse(mergedSDL));
@@ -452,7 +452,7 @@ async function loadSchemas(
                             }
 
                             if (!json?.data) {
-                                console.error(`[SYNC-WARN] No data in response from ${safeUrl}`);
+                                console.error(`[SYNC-WARN] No data in response from ${sanitizeUrlForLog(safeUrl)}`);
                                 return null;
                             }
 
@@ -546,9 +546,9 @@ async function loadSchemas(
 
         return { schemas: tempSchemas, manifest };
     } catch (error: any) {
-        console.error(`[SYNC-WARN] Fetch failed:`, error?.message || error);
+        console.error(`[SYNC-WARN] Fetch failed: ${sanitizeErrorForLog(error)}`);
         if (error?.cause) {
-            console.error(`[SYNC-WARN Cause]:`, error.cause);
+            console.error(`[SYNC-WARN Cause]: ${sanitizeErrorForLog(error.cause)}`);
         }
         throw error;
     }
@@ -1829,7 +1829,7 @@ async function main() {
                 : "safe-defaults (offline mode)";
 
     console.error(`[BOOT] Initializing schema sync in ${bootMode} mode`);
-    getSchema(true).catch(err => console.error(`[BOOT-WARN] Initial sync failed: ${err.message}`));
+    getSchema(true).catch(err => console.error(`[BOOT-WARN] Initial sync failed: ${sanitizeErrorForLog(err)}`));
 }
 
 process.on('SIGINT', () => { console.error('[SYSTEM] Shutting down...'); process.exit(0); });
