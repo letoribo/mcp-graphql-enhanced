@@ -22,7 +22,7 @@ import { registerPrompt } from "./helpers/prompt-registry.js";
 import { isQueryRelevantToNode, pruneASTForSchema } from "./helpers/routing.js";
 import { isDocker } from "./helpers/container.js";
 import { evaluateRequest, isLoopbackBind, resolveBindHost } from "./helpers/http-guard.js";
-import { fetchFollowingTrustedRedirects, isConfiguredEndpoint, parseEndpointList, selectOutboundHeaders, withoutBodyHeaders } from "./helpers/endpoint-scope.js";
+import { fetchFollowingTrustedRedirects, isConfiguredEndpoint, parseEndpointList, selectOutboundHeaders, withoutBodyHeaders, sanitizePublicEndpointUrl } from "./helpers/endpoint-scope.js";
 import path from "path";
 
 function sanitizeUrlForLog(rawUrl: string): string {
@@ -134,9 +134,11 @@ function scopedFetch(
     init: RequestInit,
     trustedUrls: readonly string[] = CONFIGURED_ENDPOINTS
 ): Promise<Response> {
-    return isConfiguredEndpoint(targetUrl, trustedUrls)
-        ? fetchFollowingTrustedRedirects(targetUrl, init, trustedUrls)
-        : fetch(targetUrl, init);
+    if (isConfiguredEndpoint(targetUrl, trustedUrls)) {
+        return fetchFollowingTrustedRedirects(targetUrl, init, trustedUrls);
+    }
+    const safePublicUrl = sanitizePublicEndpointUrl(targetUrl);
+    return fetch(safePublicUrl, { ...init, redirect: "error" });
 }
 
 /**

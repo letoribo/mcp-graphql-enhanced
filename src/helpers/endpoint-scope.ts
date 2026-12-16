@@ -30,12 +30,53 @@ export function parseEndpointList(value: string | undefined | null): string[] {
 }
 
 /**
+ * Return a canonicalized, untainted URL built from the matching operator-configured
+ * entry's origin when targetUrl points at one of the configured endpoints, or null otherwise.
+ */
+export function resolveConfiguredEndpoint(targetUrl: string, configured: readonly string[]): string | null {
+    const target = normalizeEndpointUrl(targetUrl);
+    if (!target) return null;
+    for (const entry of configured) {
+        if (normalizeEndpointUrl(entry) === target) {
+            const parsedEntry = new URL(entry.trim());
+            const parsedTarget = new URL(targetUrl.trim());
+            return new URL(`${parsedTarget.pathname}${parsedTarget.search}`, parsedEntry.origin).toString();
+        }
+    }
+    return null;
+}
+
+/**
  * True when targetUrl points at one of the configured endpoints.
  */
 export function isConfiguredEndpoint(targetUrl: string, configured: readonly string[]): boolean {
-    const target = normalizeEndpointUrl(targetUrl);
-    if (!target) return false;
-    return configured.some(entry => normalizeEndpointUrl(entry) === target);
+    return resolveConfiguredEndpoint(targetUrl, configured) !== null;
+}
+
+/**
+ * Validate and canonicalize an arbitrary HTTP(S) endpoint URL (blocking link-local
+ * cloud metadata addresses and embedded credentials while preserving loopback for local dev/tests).
+ */
+export function sanitizePublicEndpointUrl(rawUrl: string): string {
+    let parsed: URL;
+    try {
+        parsed = new URL(rawUrl.trim());
+    } catch {
+        throw new Error(`Invalid endpoint URL: ${rawUrl}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error(`Unsupported endpoint protocol: ${parsed.protocol}`);
+    }
+    if (parsed.username || parsed.password) {
+        throw new Error("Endpoint URL must not contain credentials");
+    }
+
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (/^169\.254\./.test(host) || /^fe80/i.test(host)) {
+        throw new Error(`Blocked link-local metadata endpoint host: ${host}`);
+    }
+
+    return new URL(`${parsed.pathname}${parsed.search}`, parsed.origin).toString();
 }
 
 /**
@@ -60,27 +101,32 @@ export async function fetchFollowingTrustedRedirects(
     trusted: readonly string[],
     maxRedirects: number = 5
 ): Promise<Response> {
-    let current = url;
+    const initialTrusted = resolveConfiguredEndpoint(url, trusted);
+    if (!initialTrusted) {
+        throw new Error(`Untrusted endpoint URL: ${url}`);
+    }
+    let current: string = initialTrusted;
     let opts: RequestInit = { ...init, redirect: "manual" };
     for (let hop = 0; ; hop++) {
         const res = await fetch(current, opts);
         if (!REDIRECT_STATUSES.has(res.status)) return res;
         const location = res.headers.get("location");
         if (!location || hop >= maxRedirects) return res;
-        let next: string;
+        let nextRaw: string;
         try {
-            next = new URL(location, current).toString();
+            nextRaw = new URL(location, current).toString();
         } catch {
             return res;
         }
-        if (!isConfiguredEndpoint(next, trusted)) return res;
+        const trustedNext = resolveConfiguredEndpoint(nextRaw, trusted);
+        if (!trustedNext) return res;
         await res.body?.cancel();
         const method = (opts.method ?? "GET").toUpperCase();
         if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
             const headers = withoutBodyHeaders((opts.headers ?? {}) as Record<string, string>);
             opts = { ...opts, method: "GET", body: undefined, headers };
         }
-        current = next;
+        current = trustedNext;
     }
 }
 
