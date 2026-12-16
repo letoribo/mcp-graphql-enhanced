@@ -149,6 +149,7 @@ const server = new McpServer({
 }, {
     capabilities: {
         prompts: {},
+        resources: {},
         tools: {}
     }
 });
@@ -616,6 +617,36 @@ export const queryGraphqlHandler = async ({
         
         // 🛡️ Executing on built-in safe-defaults schema when no endpoint is provided
         if (!activeEndpointString) {
+            if (validateOnly) {
+                const offlineSchema = env.SCHEMA
+                    ? (cachedSchemaObject || (cachedSchemas.length > 0 ? cachedSchemas[0] : null))
+                    : safeDefaultSchema;
+                if (!offlineSchema) {
+                    throw new Error("Local schema not initialized yet.");
+                }
+                const schemaErrors = validate(offlineSchema, parsedQuery);
+                const isValid = schemaErrors.length === 0;
+                return {
+                    content: [{
+                        type: "text" as const,
+                        text: JSON.stringify({
+                            meta: {
+                                mode: "validate-only",
+                                network_executed: false,
+                                nodes_checked: 1,
+                                valid: isValid
+                            },
+                            results: [{
+                                node: env.SCHEMA ? sdlMode : "safe-defaults",
+                                valid: isValid,
+                                ...(isValid ? {} : { errors: schemaErrors.map(e => e.message) })
+                            }]
+                        }, null, 2)
+                    }],
+                    isError: !isValid
+                };
+            }
+
             if (env.SCHEMA) {
                 // Scenario 1: No endpoint provided, but local SCHEMA exists
                 const localSchema = cachedSchemaObject || (cachedSchemas.length > 0 ? cachedSchemas[0] : null);
@@ -1312,6 +1343,31 @@ registerTool(
 // --- PROMPT REGISTRY ---
 registerPrompt(server, "system-health", "Check status of all nodes", "Perform a simple __typename query on all endpoints.");
 
+// --- RESOURCE REGISTRY ---
+const readManifestResource = async () => {
+    const res = await introspectHandler({});
+    const text = Array.isArray(res.content) ? res.content[0]?.text || "" : "";
+    return {
+        contents: [
+            {
+                uri: "graphql://manifest",
+                mimeType: "text/plain",
+                text
+            }
+        ]
+    };
+};
+
+server.registerResource(
+    "federated-manifest",
+    "graphql://manifest",
+    {
+        description: "Compact Federated Domain Manifest of connected GraphQL nodes, capabilities, and core entities (~98% smaller than raw introspection).",
+        mimeType: "text/plain"
+    },
+    readManifestResource
+);
+
 let sessionMeta: Record<string, any> = {};
 
 function sendJsonResponse(res: ServerResponse, data: any, statusCode: number = 200) {
@@ -1509,6 +1565,39 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                         jsonrpc: '2.0',
                         id,
                         result: { prompts: [] }
+                    });
+                }
+
+                if (method === "resources/list") {
+                    return sendJsonResponse(res, {
+                        jsonrpc: '2.0',
+                        id,
+                        result: {
+                            resources: [
+                                {
+                                    uri: "graphql://manifest",
+                                    name: "federated-manifest",
+                                    description: "Compact Federated Domain Manifest of connected GraphQL nodes, capabilities, and core entities (~98% smaller than raw introspection).",
+                                    mimeType: "text/plain"
+                                }
+                            ]
+                        }
+                    });
+                }
+
+                if (method === "resources/read") {
+                    if (params?.uri !== "graphql://manifest") {
+                        return sendJsonResponse(res, {
+                            jsonrpc: '2.0',
+                            id,
+                            error: { code: -32602, message: `Unknown resource URI: ${params?.uri}` }
+                        }, 400);
+                    }
+                    const resourceResult = await readManifestResource();
+                    return sendJsonResponse(res, {
+                        jsonrpc: '2.0',
+                        id,
+                        result: resourceResult
                     });
                 }
 

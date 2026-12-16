@@ -283,6 +283,35 @@ curl -X POST http://localhost:6274/mcp \
     },
     "id": 9
   }'
+
+
+# Dry-run query validation without network execution (v5.3.0+)
+curl -X POST http://localhost:6274/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+      "name": "query-graphql",
+      "arguments": {
+        "query": "{ country(code: \"UA\") { name capital } }",
+        "validateOnly": true
+      }
+    },
+    "id": 10
+  }'
+
+# Read native MCP Resource graphql://manifest (v5.3.0+)
+curl -X POST http://localhost:6274/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "resources/read",
+    "params": {
+      "uri": "graphql://manifest"
+    },
+    "id": 11
+  }'
 ```
  (using port 6275 if 6274 was busy)
 ```
@@ -519,8 +548,8 @@ If you’ve cloned the repo and built the project (npm run build → outputs to 
 Ever wished your GraphQL queries generated inside Claude Desktop or Antigravity would auto-populate directly into your GraphiQL playground in real time?
 
 `@letoribo/mcp-graphql-enhanced` provides an HTTP/SSE bridge to [mcp-graphiql](https://github.com/letoribo/mcp-graphiql). Whenever your AI agent calls `query-graphql`, the payload streams instantly into an active GraphiQL tab, while `introspect-schema` hot-reloads and updates the Docs explorer in real time when switching endpoints.
-## Resources
-- **graphql-schema**: The server exposes the GraphQL schema as a resource that clients can access. This is either the local schema file, a schema file hosted at a URL, or based on an introspection query.
+## Resources (since v5.3.0)
+- **`graphql://manifest`** (`federated-manifest`, `text/plain`): Exposes the ultra-compact Federated Domain Manifest as a native MCP resource. Clients like Claude Desktop or Cursor can attach `@graphql://manifest` directly into the prompt context for zero-turn schema awareness (~98%+ smaller than raw introspection).
 ## Available Tools
 The server provides two main tools:
 1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts lean JSON type definitions for specific types and root fields. Use this first to navigate the graph structure.
@@ -538,6 +567,7 @@ The server provides two main tools:
     - `variables` *(optional, string)*: JSON stringified object of variables.
     - `endpoint` *(optional, string)*: Target GraphQL HTTP/HTTPS URL to dynamically switch endpoint on the fly before executing query.
     - `headers` *(optional, string)*: JSON stringified object of custom HTTP headers (e.g., `'{"Authorization": "Bearer token"}'`).
+    - `validateOnly` *(optional, boolean)*: Dry-run validation flag (default: `false`). When `true`, validates query syntax, arguments, and field types against cached node schemas without sending any network request.
 
 💡 Note: Dynamic Headers vs Static env
 Previously, auth tokens had to be hardcoded statically at startup inside the configuration's "env" block (e.g., in claude_desktop_config.json).
