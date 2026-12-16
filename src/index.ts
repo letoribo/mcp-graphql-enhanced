@@ -458,7 +458,7 @@ async function loadSchemas(
 
                             return json.data;
                         } catch (err: any) {
-                            console.error(`[SYNC-WARN] Fetch attempt failed for ${sanitizeUrlForLog(url)}:`, err?.message || err);
+                            console.error(`[SYNC-WARN] Fetch attempt failed for ${sanitizeUrlForLog(url)}: ${sanitizeErrorForLog(err)}`);
                             return null;
                         }
                     };
