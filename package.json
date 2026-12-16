@@ -13,7 +13,10 @@
 	],
 	"author": "letoribo",
 	"license": "MIT",
-	"repository": "github:letoribo/mcp-graphql-enhanced",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/letoribo/mcp-graphql-enhanced.git"
+	},
 	"mcpName": "io.github.letoribo/mcp-graphql-enhanced",
 	"main": "dist/index.js",
 	"module": "src/index.ts",
@@ -57,5 +60,5 @@
 	"overrides": {
 		"esbuild": "^0.28.2"
 	},
-	"version": "5.4.0"
+	"version": "5.4.1"
 }

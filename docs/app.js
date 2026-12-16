@@ -224,7 +224,7 @@ async function runIntrospection() {
     if (!json.data) throw new Error(json.errors?.at(0)?.message || "No introspection data returned");
 
     const rawStr = JSON.stringify(json.data);
-    currentSchema = buildClientSchema(json.data);
+    currentSchema = buildClientSchema(json.data, { assumeValid: true });
     const sdlStr = printSchema(currentSchema);
 
     const typeMap = currentSchema.getTypeMap();

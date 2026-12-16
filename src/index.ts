@@ -324,8 +324,8 @@ async function loadSchemas(
                     if (res.ok) {
                         const json: any = await res.json();
                         if (json?.data) {
-                            const remoteSchema = buildClientSchema(sanitizeIntrospection(json.data));
-                            const parsedLocalSchema = buildASTSchema(gqlParse(sdl));
+                            const remoteSchema = buildClientSchema(sanitizeIntrospection(json.data), { assumeValid: true });
+                            const parsedLocalSchema = buildASTSchema(gqlParse(sdl), { assumeValid: true });
                             const canonicalLocalSDL = printSchema(parsedLocalSchema);
                             const localTypes = new Set(Object.keys(parsedLocalSchema.getTypeMap()));
                             const rootNames = new Set([
@@ -484,7 +484,7 @@ async function loadSchemas(
                         return null;
                     }
 
-                    const schemaInstance = buildClientSchema(sanitizeIntrospection(introspectionData));
+                    const schemaInstance = buildClientSchema(sanitizeIntrospection(introspectionData), { assumeValid: true });
                     schemaInstance._originUrl = url;
 
                     const typeMap = schemaInstance.getTypeMap();
