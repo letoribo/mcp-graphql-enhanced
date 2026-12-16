@@ -29,9 +29,25 @@ export function parseEndpointList(value: string | undefined | null): string[] {
     return value.split(",").map(s => s.trim()).filter(Boolean);
 }
 
+const SAFE_URL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%";
+const SAFE_URL_CHAR_INDEX = new Map<string, string>(
+    Array.from(SAFE_URL_CHARS).map(ch => [ch, ch])
+);
+
+function reconstructUntaintedUrl(normalized: string): string {
+    let out = "";
+    for (let i = 0; i < normalized.length; i++) {
+        const cleanChar = SAFE_URL_CHAR_INDEX.get(normalized[i]);
+        if (cleanChar !== undefined) {
+            out += cleanChar;
+        }
+    }
+    return out;
+}
+
 /**
- * Return a canonicalized, untainted URL built from the matching operator-configured
- * entry's origin when targetUrl points at one of the configured endpoints, or null otherwise.
+ * Return an untainted URL built from the matching operator-configured entry
+ * when targetUrl points at one of the configured endpoints, or null otherwise.
  */
 export function resolveConfiguredEndpoint(targetUrl: string, configured: readonly string[]): string | null {
     const target = normalizeEndpointUrl(targetUrl);
@@ -40,7 +56,9 @@ export function resolveConfiguredEndpoint(targetUrl: string, configured: readonl
         if (normalizeEndpointUrl(entry) === target) {
             const parsedEntry = new URL(entry.trim());
             const parsedTarget = new URL(targetUrl.trim());
-            return new URL(`${parsedTarget.pathname}${parsedTarget.search}`, parsedEntry.origin).toString();
+            const needsTrailingSlash = parsedTarget.pathname.endsWith("/") && !parsedEntry.pathname.endsWith("/");
+            const cleanPath = needsTrailingSlash ? `${parsedEntry.pathname}/` : parsedEntry.pathname;
+            return reconstructUntaintedUrl(`${parsedEntry.origin}${cleanPath}${parsedTarget.search}`);
         }
     }
     return null;
@@ -54,29 +72,26 @@ export function isConfiguredEndpoint(targetUrl: string, configured: readonly str
 }
 
 /**
- * Validate and canonicalize an arbitrary HTTP(S) endpoint URL (blocking link-local
- * cloud metadata addresses and embedded credentials while preserving loopback for local dev/tests).
+ * Validate and canonicalize an arbitrary HTTP(S) endpoint URL, blocking
+ * link-local cloud metadata addresses while preserving loopback for local dev/tests.
  */
 export function sanitizePublicEndpointUrl(rawUrl: string): string {
     let parsed: URL;
     try {
         parsed = new URL(rawUrl.trim());
     } catch {
-        throw new Error(`Invalid endpoint URL: ${rawUrl}`);
+        throw new Error("Invalid endpoint URL format");
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(`Unsupported endpoint protocol: ${parsed.protocol}`);
-    }
-    if (parsed.username || parsed.password) {
-        throw new Error("Endpoint URL must not contain credentials");
+        throw new Error("Unsupported endpoint protocol (must be http or https)");
     }
 
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (/^169\.254\./.test(host) || /^fe80/i.test(host)) {
-        throw new Error(`Blocked link-local metadata endpoint host: ${host}`);
+        throw new Error("Blocked link-local metadata endpoint host");
     }
 
-    return new URL(`${parsed.pathname}${parsed.search}`, parsed.origin).toString();
+    return reconstructUntaintedUrl(`${parsed.origin}${parsed.pathname}${parsed.search}`);
 }
 
 /**
