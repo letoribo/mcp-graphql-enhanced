@@ -7,7 +7,7 @@ import { parse } from "graphql/language";
 import z from "zod";
 import { renderGraphiQL} from "./helpers/graphiql.js";
 import type { GraphQLSchema } from "graphql";
-import { graphql, print } from "graphql";
+import { graphql, print, validate } from "graphql";
 import { safeDefaultSchema, safeDefaultRoot } from './safe-defaults';
 
 // Helper imports
@@ -564,12 +564,14 @@ export const queryGraphqlHandler = async ({
     variables, 
     headers, 
     endpoint,
+    validateOnly,
     _request_meta 
 }: { 
     query: string, 
     variables?: string, 
     headers?: string, 
     endpoint?: string,
+    validateOnly?: boolean,
     _request_meta?: { host: string }
 }) => {
     if (process.send) {
@@ -681,6 +683,68 @@ export const queryGraphqlHandler = async ({
 
         if (endpoints.length === 0) {
             throw new Error("None of the active endpoints support the requested query entities based on their manifests.");
+        }
+
+        // 🧪 Dry-run validation mode: validate AST against local/cached node schemas without network execution
+        if (validateOnly) {
+            const validationReport: Array<{ node: string; valid: boolean; errors?: string[] }> = [];
+
+            for (const url of endpoints) {
+                const nodeSchema = (callSchemas as any[]).find(s => s._originUrl === url) || callDefaultSchema;
+                if (!nodeSchema || typeof nodeSchema.getQueryType !== "function") {
+                    validationReport.push({
+                        node: sanitizeUrlForLog(url),
+                        valid: true,
+                        errors: ["Schema unavailable (introspection disabled); syntax check passed."]
+                    });
+                    continue;
+                }
+
+                const prunedAST = pruneASTForSchema(parsedQuery, nodeSchema);
+                const hasAnySelection = prunedAST.definitions.some(
+                    (d: any) => d.kind === "OperationDefinition" && d.selectionSet && d.selectionSet.selections.length > 0
+                );
+
+                if (!hasAnySelection) {
+                    validationReport.push({
+                        node: sanitizeUrlForLog(url),
+                        valid: false,
+                        errors: ["None of the requested fields exist on this node's schema."]
+                    });
+                    continue;
+                }
+
+                const schemaErrors = validate(nodeSchema, prunedAST);
+                if (schemaErrors.length > 0) {
+                    validationReport.push({
+                        node: sanitizeUrlForLog(url),
+                        valid: false,
+                        errors: schemaErrors.map(e => e.message)
+                    });
+                } else {
+                    validationReport.push({
+                        node: sanitizeUrlForLog(url),
+                        valid: true
+                    });
+                }
+            }
+
+            const anyValid = validationReport.some(r => r.valid);
+            return {
+                content: [{
+                    type: "text" as const,
+                    text: JSON.stringify({
+                        meta: {
+                            mode: "validate-only",
+                            network_executed: false,
+                            nodes_checked: validationReport.length,
+                            valid: anyValid
+                        },
+                        results: validationReport
+                    }, null, 2)
+                }],
+                isError: !anyValid
+            };
         }
 
         const executeResults = await Promise.allSettled(
@@ -882,11 +946,23 @@ registerTool(
     "Prerequisites: Verify schema structure using 'introspect-schema' first. " +
     "Returns: JSON with 'meta' (nodes_queried, nodes_responding), deduplicated 'data', and 'errors'—in multi-node mode, partial results are preserved if one node returns field errors while another succeeds.",
     {
-        query: z.string().describe("The GraphQL query or mutation string. Example: 'query { guilds { id name } }'."),
-        variables: z.string().optional().describe("JSON stringified object of variables. Example: '{\"id\": \"123\"}'."),
-        headers: z.string().optional().describe("JSON stringified object of extra HTTP headers for the request."),
-        endpoint: z.string().optional().describe("Optional target GraphQL HTTP/HTTPS URL to dynamically switch endpoint before execution."),
-    }, 
+        query: z.string().describe(
+            "Valid GraphQL query or mutation document string (e.g. 'query { country(code: \"UA\") { name capital } }'). " +
+            "Mutations require ALLOW_MUTATIONS=true on the server."
+        ),
+        variables: z.string().optional().describe(
+            "Optional JSON-encoded string of GraphQL operation variables matching the query's variable definitions (e.g. '{\"code\": \"UA\"}')."
+        ),
+        headers: z.string().optional().describe(
+            "Optional JSON-encoded string of extra HTTP headers for this request only (e.g. '{\"Authorization\": \"Bearer <token>\"}')."
+        ),
+        endpoint: z.string().optional().describe(
+            "Optional target GraphQL HTTP/HTTPS URL (or comma-separated URLs for federated broadcast) overriding the default ENDPOINT env var."
+        ),
+        validateOnly: z.boolean().optional().describe(
+            "Optional dry-run flag (default: false). When true, validates query syntax, arguments, and field types against cached node schemas without sending any network request."
+        ),
+    },
     queryGraphqlHandler,
     {
         title: "Execute GraphQL Query",
