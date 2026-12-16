@@ -912,12 +912,21 @@ export const queryGraphqlHandler = async ({
         const finalErrors = allErrors.length > 0 ? allErrors : [{ message: "Node returned null or empty response" }];
 
         if (validNodes.length === 0) {
+            const errorText = JSON.stringify(finalErrors);
+            const isPolicyOrAuthError = /\b(401|403|unauthorized|forbidden|read-only|disabled|not allowed)\b/i.test(errorText);
+            const header = isPolicyOrAuthError
+                ? `❌ GraphQL Authorization / Policy Error`
+                : `❌ GraphQL Validation/Execution Error`;
+            const tip = isPolicyOrAuthError
+                ? `💡 Tip: The remote endpoint rejected this operation due to authorization or read-only policy (not a schema mismatch). Check credentials or endpoint write permissions.`
+                : `💡 Tip: The requested field or type is missing from the active schema. Use the 'introspect-schema' tool to verify available schema fields.`;
+
             return { 
                 content: [{ 
                     type: "text" as const, 
                     text: [
-                        `❌ GraphQL Validation/Execution Error`,
-                        `💡 Tip: The requested field or type is missing from the active schema. Use the 'introspect-schema' tool to verify available schema fields.`,
+                        header,
+                        tip,
                         `📋 Technical Details:`,
                         JSON.stringify(finalErrors, null, 2)
                     ].join('\n\n') 
