@@ -1355,7 +1355,25 @@ registerTool(
 registerPrompt(server, "system-health", "Check status of all nodes", "Perform a simple __typename query on all endpoints.");
 
 // --- RESOURCE REGISTRY ---
-async function buildManifestFromUrl(url: URL) {
+function extractManifestAuthHeaders(
+    incoming?: Record<string, string | string[] | undefined>
+): Record<string, string> | undefined {
+    if (!incoming) return undefined;
+
+    const rawAuth = incoming["authorization"] ?? incoming["x-graphql-authorization"];
+    const authValue = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+    if (typeof authValue !== "string") return undefined;
+
+    const sanitized = authValue.replace(/[\r\n]/g, "").trim();
+    if (!sanitized) return undefined;
+
+    return { Authorization: sanitized };
+}
+
+async function buildManifestFromUrl(
+    url: URL,
+    incomingHeaders?: Record<string, string | string[] | undefined>
+) {
     const filter = url.searchParams.get("filter") || undefined;
     const endpoint = url.searchParams.get("endpoint") || undefined;
     const typeNamesParam = url.searchParams.get("typeNames");
@@ -1365,7 +1383,15 @@ async function buildManifestFromUrl(url: URL) {
     const typeDepthParam = url.searchParams.get("typeDepth");
     const typeDepth = typeDepthParam !== null ? Number(typeDepthParam) : undefined;
 
-    const manifestRes = await introspectHandler({ filter, endpoint, typeNames, typeDepth });
+    const authHeaders = extractManifestAuthHeaders(incomingHeaders);
+
+    const manifestRes = await introspectHandler({
+        filter,
+        endpoint,
+        typeNames,
+        typeDepth,
+        ...(authHeaders ? { headers: JSON.stringify(authHeaders) } : {}),
+    });
     const text = Array.isArray(manifestRes.content) ? manifestRes.content[0]?.text || "" : "";
     const isJson = text.trimStart().startsWith("{") || text.trimStart().startsWith("[");
 
@@ -1535,7 +1561,7 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
 
             case '/manifest': {
                 try {
-                    const { text, isJson, isError } = await buildManifestFromUrl(url);
+                    const { text, isJson, isError } = await buildManifestFromUrl(url, req.headers);
 
                     res.writeHead(isError ? 400 : 200, {
                         'Content-Type': isJson ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
