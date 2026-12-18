@@ -1568,7 +1568,9 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                         'X-Content-Type-Options': 'nosniff',
                         'Cache-Control': 'no-store'
                     });
-                    return res.end(text);
+                    const body = text.endsWith('\n') ? text : `${text}\n`;
+                    return res.end(body);
+
                 } catch (err: any) {
                     res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
                     return res.end(`Failed to generate manifest: ${err.message}`);
