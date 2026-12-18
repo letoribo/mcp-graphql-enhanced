@@ -46,7 +46,7 @@ export function renderGraphiQL(endpoint: string, headers: object = {}): string {
 
     <script>
         window.addEventListener('load', function() {
-                        if (typeof GraphiQL !== 'undefined') {
+            if (typeof GraphiQL !== 'undefined') {
                 const stripDirectivesFromIntrospection = (query) => {
                     const idx = query.indexOf('directives');
                     if (idx === -1) return query;
@@ -62,6 +62,22 @@ export function renderGraphiQL(endpoint: string, headers: object = {}): string {
                         }
                     }
                     return query.slice(0, idx) + query.slice(end);
+                };
+
+                const sanitizeIntrospection = (payload) => {
+                    const types = payload?.data?.__schema?.types;
+                    if (!Array.isArray(types)) return payload;
+                    for (const t of types) {
+                        if (t && t.kind === 'INPUT_OBJECT' && Array.isArray(t.inputFields) && t.inputFields.length === 0) {
+                            t.inputFields.push({
+                                name: '_empty',
+                                description: 'Placeholder for empty upstream InputObject',
+                                type: { kind: 'SCALAR', name: 'Boolean', ofType: null },
+                                defaultValue: null
+                            });
+                        }
+                    }
+                    return payload;
                 };
 
                 const resilientFetcher = async (url, options) => {
@@ -80,10 +96,19 @@ export function renderGraphiQL(endpoint: string, headers: object = {}): string {
                                 if (retryJson && retryJson.data && retryJson.data.__schema && !retryJson.data.__schema.directives) {
                                     retryJson.data.__schema.directives = [];
                                 }
+                                sanitizeIntrospection(retryJson);
                                 return new Response(JSON.stringify(retryJson), {
                                     status: retryRes.status,
                                     statusText: retryRes.statusText,
                                     headers: retryRes.headers
+                                });
+                            }
+                            if (json && json.data && json.data.__schema) {
+                                sanitizeIntrospection(json);
+                                return new Response(JSON.stringify(json), {
+                                    status: res.status,
+                                    statusText: res.statusText,
+                                    headers: res.headers
                                 });
                             }
                         } catch (_) {}
