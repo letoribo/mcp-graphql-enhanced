@@ -318,6 +318,18 @@ curl -X POST http://localhost:6274/mcp \
 ```
 curl -X POST http://localhost:6275/mcp -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"query-graphql","arguments":{"query":"query { __typename }"}},"id":1}'
 ```
+GET /manifest
+```
+# Public / unauthenticated endpoint
+curl "https://mcp-graphql-enhanced-0d8c6a.dockhold.app/manifest?endpoint=https://paradiddles-system.vercel.app/api/graphql"
+
+# Authenticated endpoint (optional Authorization or X-GraphQL-Authorization header)
+curl -H "Authorization: Bearer github_pat_..." \
+  "https://mcp-graphql-enhanced-0d8c6a.dockhold.app/manifest?endpoint=https://api.github.com/graphql&filter=tree"
+
+curl -H "Authorization: Bearer github_pat_..." \
+  "https://mcp-graphql-enhanced-0d8c6a.dockhold.app/manifest?endpoint=https://api.github.com/graphql&typeNames=Tree&typeDepth=1"
+```
 
 #### 🔍 Use the official MCP Inspector to test your server live:
 ```
@@ -452,7 +464,8 @@ This server is fully containerized and optimized for long-running processes.
 | :--- | :--- | :--- |
 | ***Railway*** | `8080` | Set `PORT` in Variables and update Networking ingress port. |
 | ***Render*** | `10000` | Set `PORT` in Environment Variables. |
-| **Azure Container Apps** | `8080` | Set `PORT` and `ENABLE_HTTP=true` in Environment Variables, then enable Ingress targeting the same port.
+| **Azure Container Apps** | `8080` | Set `PORT` and `ENABLE_HTTP=true` in Environment Variables, then enable Ingress targeting the same port. |
+| **Dockhold** | Set by Dockhold (`PORT`) | Set `ENABLE_HTTP=true` and `HOST=0.0.0.0`; `PORT`, `DOCKHOLD_APP_URL`, and `DOCKHOLD_APP_HOSTNAME` are injected automatically.
 
 #### Quick Azure CLI Deployment
 
@@ -474,10 +487,10 @@ az containerapp up \
 
 ### ⚠️ Concurrent Cloud Usage & Dynamic Endpoints
 
-While `mcp-graphql-enhanced` supports switching target endpoints on the fly via the optional `endpoint` argument, keep state mutability in mind when running in hosted/shared environments (e.g., Render, Railway, Smithery):
+While `mcp-graphql-enhanced` supports switching target endpoints on the fly via the optional `endpoint` argument, keep state mutability in mind when running in hosted/shared environments (e.g., Render, Railway, Dockhold):
 
 * **State Isolation:** Providing an `endpoint` argument dynamically updates the active graph context for the server instance.
-* **Best Practice for Concurrent Cloud Requests:** If multiple clients, agent sessions, or automated workers share the same cloud instance, **always pass the `endpoint` explicitly in every tool call** (`query-graphql` and `introspect-schema`).
+* **Best Practice for Concurrent Cloud Requests:** If multiple clients, agent sessions, or automated workers share the same cloud instance, **always pass the `endpoint` explicitly in every tool call** (`query-graphql`, `introspect-schema`) and in `GET /manifest` requests (`?endpoint=...`, with optional `Authorization` / `X-GraphQL-Authorization` headers for protected endpoints).
 * **Preventing Context Drift:** Relying on the implicitly cached endpoint in a shared environment can lead to race conditions where a concurrent call from another session switches the active upstream URL under your feet.
 
 ### 🌐 Public Live Gateways (Hosted SSE/HTTP Bridges)
