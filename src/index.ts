@@ -286,9 +286,24 @@ async function loadSchemas(
                 dirLocType.enumValues = dirLocType.enumValues.filter((v: any) => knownDirectiveLocations.has(v.name));
             }
             if (Array.isArray(data?.__schema?.directives)) {
-                for (const dir of data.__schema.directives) {
-                    if (Array.isArray(dir.locations)) {
-                        dir.locations = dir.locations.filter((loc: string) => knownDirectiveLocations.has(loc));
+                data.__schema.directives = data.__schema.directives
+                    .filter((dir: any) => dir && dir.name !== "defer" && dir.name !== "stream")
+                    .map((dir: any) => {
+                        if (Array.isArray(dir.locations)) {
+                            dir.locations = dir.locations.filter((loc: string) => knownDirectiveLocations.has(loc));
+                        }
+                        return dir;
+                    });
+            }
+            if (Array.isArray(data?.__schema?.types)) {
+                for (const t of data.__schema.types) {
+                    if (t && t.kind === "INPUT_OBJECT" && Array.isArray(t.inputFields) && t.inputFields.length === 0) {
+                        t.inputFields.push({
+                            name: "_empty",
+                            description: "Placeholder for empty upstream InputObject",
+                            type: { kind: "SCALAR", name: "Boolean", ofType: null },
+                            defaultValue: null,
+                        });
                     }
                 }
             }
