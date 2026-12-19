@@ -67,6 +67,24 @@
           "format": "string"
         }
       ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/letoribo/mcp-graphql-enhanced:5.4.4",
+      "version": "5.4.4",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp-graphql-enhanced.letoribo.workers.dev/mcp"
+    },
+    {
+      "type": "streamable-http",
+      "url": "https://mcp-graphql-enhanced.vercel.app/mcp"
     }
   ]
 }
