@@ -4,6 +4,7 @@
 		"editor.defaultFormatter": "vscode.typescript-language-features"
 	},
 	"json.schemaDownload.trustedDomains": {
-		"https://modelcontextprotocol.io": true
+		"https://modelcontextprotocol.io": true,
+		"https://static.modelcontextprotocol.io": true
 	}
 }

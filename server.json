@@ -71,7 +71,6 @@
     {
       "registryType": "oci",
       "identifier": "ghcr.io/letoribo/mcp-graphql-enhanced:5.5.0",
-      "version": "5.5.0",
       "transport": {
         "type": "stdio"
       }
