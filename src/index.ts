@@ -1205,32 +1205,35 @@ registerTool(
     toolHandlers,
     registeredToolsMetadata,
     "subscribe-graphql",
-    "Manage real-time GraphQL WebSocket subscriptions (graphql-ws) with a bounded event ring-buffer. " +
-    "Actions: 'subscribe' (opens a WS stream for a GraphQL subscription query and returns subscriptionId), " +
-    "'wait' (blocks up to timeoutMs until the next event arrives — ideal for sequential workflows), " +
-    "'poll' (drains all buffered events received since last check), " +
-    "'list' (shows active streams), 'unsubscribe' (closes stream and frees resources).",
+    "Use instead of 'query-graphql' for real-time GraphQL 'subscription' operations over WebSockets (graphql-ws). " +
+    "Maintains up to 20 active streams with a 50-event ring-buffer per stream (oldest dropped on overflow); static env HEADERS are only sent to configured ENDPOINT hosts. " +
+    "Actions & JSON return shapes: " +
+    "'subscribe' -> { subscriptionId, endpoint, wsUrl, status, tip }; " +
+    "'wait' (blocks up to timeoutMs for next event, ideal for sequential turns) -> { subscriptionId, status, timedOut, event: { seq, timestamp, data, errors? } | null }; " +
+    "'poll' (drains buffered events) -> { subscriptionId, status, eventsCount, droppedCount?, events: [{ seq, timestamp, data, errors? }] }; " +
+    "'list' -> { active_subscriptions: [{ id, endpoint, status, bufferedEvents, totalReceived, droppedCount, createdAt, lastError? }] }; " +
+    "'unsubscribe' (closes WS and frees resources) -> { unsubscribed, subscriptionId }.",
     {
         action: z.enum(["subscribe", "poll", "wait", "unsubscribe", "list"]).optional().describe(
-            "Lifecycle action (defaults to 'subscribe' when 'query' is provided, 'poll' when 'subscriptionId' is provided, or 'list')."
+            "Lifecycle action: defaults to 'subscribe' if 'query' is set, 'poll' if 'subscriptionId' is set, otherwise 'list'."
         ),
         query: z.string().optional().describe(
-            "GraphQL subscription document string (required for action='subscribe', e.g. 'subscription { beatHit { layerId target note } }')."
+            "GraphQL subscription document (required for 'subscribe', e.g. 'subscription { orderUpdated { id status } }')."
         ),
         variables: z.string().optional().describe(
-            "Optional JSON-encoded string of GraphQL operation variables."
+            "JSON-encoded object string of GraphQL operation variables (used with 'subscribe', default: none)."
         ),
         headers: z.string().optional().describe(
-            "Optional JSON-encoded string of extra connectionParams/headers for this subscription only."
+            "JSON-encoded object string of per-call connectionParams/auth headers (used with 'subscribe', default: none)."
         ),
         endpoint: z.string().optional().describe(
-            "Optional target GraphQL HTTP/WS URL overriding the default ENDPOINT."
+            "Target GraphQL HTTP/WS URL overriding the default configured ENDPOINT (used with 'subscribe')."
         ),
         subscriptionId: z.string().optional().describe(
-            "Target subscription ID returned by action='subscribe' (required for 'poll', 'wait', 'unsubscribe')."
+            "Stream ID returned by 'subscribe' (required for 'wait', 'poll', and 'unsubscribe')."
         ),
         timeoutMs: z.coerce.number().min(500).max(60000).optional().describe(
-            "Max wait time in milliseconds for action='wait' (default: 15000, max: 60000)."
+            "Maximum wait duration in ms for 'wait' (default: 15000, range: 500-60000)."
         ),
     },
     subscribeGraphqlHandler,
