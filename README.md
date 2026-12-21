@@ -488,7 +488,7 @@ This server is fully containerized and optimized for long-running processes.
 | ***Railway*** | `8080` | Set `PORT` in Variables and update Networking ingress port. |
 | ***Render*** | `10000` | Set `PORT` in Environment Variables. |
 | **Azure Container Apps** | `8080` | Set `PORT` and `ENABLE_HTTP=true` in Environment Variables, then enable Ingress targeting the same port. |
-| **Dockhold** | Set by Dockhold (`PORT`) | Set `ENABLE_HTTP=true` and `HOST=0.0.0.0`; `PORT`, `DOCKHOLD_APP_URL`, and `DOCKHOLD_APP_HOSTNAME` are injected automatically.
+| **Dockhold** | Set by Dockhold (`PORT`) | Set `ENABLE_HTTP=true` and `HOST=0.0.0.0`; `PORT`, `DOCKHOLD_APP_URL`, and `DOCKHOLD_APP_HOSTNAME` are injected automatically. See [Deploying to Dockhold](#deploying-to-dockhold).
 
 #### Quick Azure CLI Deployment
 
@@ -507,6 +507,55 @@ az containerapp up \
 **Important:** 
 * For hosted environments, you **must** set the environment variable `ENABLE_HTTP=true` in your platform's settings to ensure the HTTP transport layer is active.
 * Ensure your hosting provider's public networking settings are configured to route traffic to the port defined in your `PORT` environment variable to avoid `502 Bad Gateway` errors.
+
+#### Deploying to Dockhold
+
+Dockhold builds the root `Dockerfile` from GitHub and serves the bridge over HTTPS. It sets `PORT`, so the server binds to `0.0.0.0` without extra settings.
+
+1. Open the [deploy form](https://app.dockhold.eu/new?repo=https://github.com/letoribo/mcp-graphql-enhanced&ref=oss-mcp-graphql-enhanced) with this repo filled in, or pick your fork.
+2. Set the variables:
+
+   | Variable | Value |
+   | :--- | :--- |
+   | `ENABLE_HTTP` | `true` |
+   | `ENDPOINT` | Your GraphQL endpoint(s). |
+   | `HEADERS` | Upstream credentials, e.g. `{"Authorization":"Bearer <upstream-token>"}`. Add it as a secret, not as a plain variable: in the **Secrets** list under **Environment** on the deploy form, or later with **New secret** on the app's **Variables** page. |
+   | `ALLOW_MUTATIONS` | Leave unset (`false`) unless clients need to write. |
+
+3. Make the app private: on the app's **Access** page, set visibility to **Private** and create a token. Requests without the token get `401` before they reach the bridge. Without this step, anyone with the URL can call the tools with your `HEADERS`. Private apps need a paid Dockhold plan (December 2026, see [pricing](https://dockhold.eu/pricing)). On a public app, leave `HEADERS` unset.
+4. Connect a client with the token in the `Authorization` header.
+
+   Claude Code:
+
+   ```bash
+   claude mcp add --transport http graphql https://<your-app>.dockhold.app/mcp \
+     --header "Authorization: Bearer <access-token>"
+   ```
+
+   Claude Desktop, through `mcp-remote`:
+
+   ```json
+   {
+     "mcpServers": {
+       "mcp-graphql-enhanced": {
+         "command": "npx",
+         "args": [
+           "mcp-remote",
+           "https://<your-app>.dockhold.app/mcp",
+           "--header",
+           "Authorization:${AUTH_HEADER}"
+         ],
+         "env": { "AUTH_HEADER": "Bearer <access-token>" }
+       }
+     }
+   }
+   ```
+
+**Upstream credentials on a private app:** `Authorization` carries the access token, so it cannot also carry an upstream token. Keep upstream credentials in `HEADERS`, or pass them in the tools' `headers` argument.
+
+**Trust boundary:** TLS ends at Dockhold's edge, so the access token and any credentials a client sends with a request are readable there. The bridge's own log sanitizing covers the bridge's logs, not the edge. The same holds for any host that terminates TLS in front of the bridge.
+
+More on access tokens: [Dockhold private apps](https://dockhold.eu/docs/concepts/private-apps).
 
 ### ⚠️ Concurrent Cloud Usage & Dynamic Endpoints
 
