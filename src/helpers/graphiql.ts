@@ -116,8 +116,12 @@ export function renderGraphiQL(endpoint: string, headers: object = {}): string {
                     return res;
                 };
 
+                const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const subscriptionUrl = wsProtocol + '//' + window.location.host + '/graphql';
+
                 const fetcher = GraphiQL.createFetcher({ 
                     url: '${endpoint}',
+                    subscriptionUrl: subscriptionUrl,
                     fetch: resilientFetcher
                 });
                 

@@ -22,6 +22,7 @@ import { registerPrompt } from "./helpers/prompt-registry.js";
 import { isQueryRelevantToNode, pruneASTForSchema } from "./helpers/routing.js";
 import { isDocker } from "./helpers/container.js";
 import { evaluateRequest, isLoopbackBind, resolveBindHost } from "./helpers/http-guard.js";
+import { subscriptionManager, extractSubscriptionRootFields, attachSubscriptionProxy } from "./helpers/subscriptions.js";
 import {
     fetchFollowingTrustedRedirects,
     isConfiguredEndpoint,
@@ -151,7 +152,7 @@ const server = new McpServer({
 }, {
     capabilities: {
         prompts: {},
-        resources: {},
+        resources: { listChanged: true },
         tools: {}
     }
 });
@@ -368,6 +369,12 @@ async function loadSchemas(
                                 ? Object.values(remoteMut).filter((f: any) => !localMut || !localMut[f.name])
                                 : [];
 
+                            const remoteSub = remoteSchema.getSubscriptionType()?.getFields();
+                            const localSub = parsedLocalSchema.getSubscriptionType()?.getFields();
+                            const extraSubFields = remoteSub
+                                ? Object.values(remoteSub).filter((f: any) => !localSub || !localSub[f.name])
+                                : [];
+
                             const formatField = (f: any) => {
                                 const argsStr = f.args?.length
                                     ? `(${f.args.map((a: any) => `${a.name}: ${a.type}`).join(", ")})`
@@ -383,7 +390,10 @@ async function loadSchemas(
                             const extendMut = extraMutFields.length > 0
                                 ? `\n${localMut ? "extend type Mutation" : "type Mutation"} {\n${extraMutFields.map(formatField).join("\n")}\n}`
                                 : "";
-                            mergedSDL = [canonicalLocalSDL, extraSDL, extendQuery, extendMut].filter(Boolean).join("\n\n");
+                            const extendSub = extraSubFields.length > 0
+                                ? `\n${localSub ? "extend type Subscription" : "type Subscription"} {\n${extraSubFields.map(formatField).join("\n")}\n}`
+                                : "";
+                            mergedSDL = [canonicalLocalSDL, extraSDL, extendQuery, extendMut, extendSub].filter(Boolean).join("\n\n");
                         }
                     }
                 } catch (e: any) {
@@ -602,6 +612,13 @@ export const queryGraphqlHandler = async ({
     const host = _request_meta?.host || "unknown-host";
     try {
         const parsedQuery = parse(query);
+        const hasSubscription = parsedQuery.definitions.some(
+            (def: any) => def.kind === "OperationDefinition" && def.operation === "subscription"
+        );
+        if (hasSubscription) {
+            throw new Error("Subscription operations use WebSockets and must be executed via the 'subscribe-graphql' tool (action: 'subscribe').");
+        }
+
         const hasMutation = parsedQuery.definitions.some(
             (def: any) => def.kind === "OperationDefinition" && def.operation === "mutation"
         );
@@ -1030,6 +1047,203 @@ registerTool(
 );
 
 /**
+ * Tool: subscribe-graphql
+ * Manages real-time GraphQL WebSocket subscriptions (graphql-ws) with bounded ring-buffer and blocking wait.
+ */
+export const subscribeGraphqlHandler = async (args: {
+    action?: "subscribe" | "poll" | "wait" | "unsubscribe" | "list";
+    query?: string;
+    variables?: string;
+    headers?: string;
+    endpoint?: string;
+    subscriptionId?: string;
+    timeoutMs?: number;
+}) => {
+    const action = args.action || (args.query ? "subscribe" : args.subscriptionId ? "poll" : "list");
+
+    try {
+        if (action === "list") {
+            return {
+                content: [{
+                    type: "text" as const,
+                    text: JSON.stringify({ active_subscriptions: subscriptionManager.list() }, null, 2)
+                }]
+            };
+        }
+
+        if (action === "unsubscribe") {
+            if (!args.subscriptionId) throw new Error("'subscriptionId' is required for action='unsubscribe'.");
+            const removed = subscriptionManager.unsubscribe(args.subscriptionId);
+            if (removed) {
+                try { server.sendResourceListChanged(); } catch {}
+            }
+            return {
+                content: [{
+                    type: "text" as const,
+                    text: JSON.stringify({ unsubscribed: removed, subscriptionId: args.subscriptionId }, null, 2)
+                }],
+                isError: !removed
+            };
+        }
+
+        if (action === "poll") {
+            if (!args.subscriptionId) throw new Error("'subscriptionId' is required for action='poll'.");
+            const { subscription, events, droppedCount } = subscriptionManager.poll(args.subscriptionId, true);
+            return {
+                content: [{
+                    type: "text" as const,
+                    text: JSON.stringify({
+                        subscriptionId: subscription.id,
+                        status: subscription.status,
+                        eventsCount: events.length,
+                        ...(droppedCount > 0 ? { droppedCount } : {}),
+                        events
+                    }, null, 2)
+                }]
+            };
+        }
+
+        if (action === "wait") {
+            if (!args.subscriptionId) throw new Error("'subscriptionId' is required for action='wait'.");
+            const { subscription, event, timedOut } = await subscriptionManager.waitForNext(
+                args.subscriptionId,
+                args.timeoutMs ?? 15000
+            );
+            return {
+                content: [{
+                    type: "text" as const,
+                    text: JSON.stringify({
+                        subscriptionId: subscription.id,
+                        status: subscription.status,
+                        timedOut,
+                        event
+                    }, null, 2)
+                }]
+            };
+        }
+
+        // action === "subscribe"
+        if (!args.query) throw new Error("'query' (a GraphQL subscription document) is required for action='subscribe'.");
+
+        const rootFields = extractSubscriptionRootFields(args.query);
+        if (rootFields.length === 0) {
+            throw new Error("Provided GraphQL document does not contain a 'subscription' operation.");
+        }
+
+        const runtimeHeaders = args.headers ? JSON.parse(args.headers) : {};
+        const fetchVariables = args.variables
+            ? (typeof args.variables === "string" ? JSON.parse(args.variables) : args.variables)
+            : undefined;
+
+        const effectiveEndpointStr = (args.endpoint && args.endpoint.trim().length > 0)
+            ? args.endpoint.trim()
+            : activeEndpoint;
+
+        if (!effectiveEndpointStr) {
+            throw new Error("No GraphQL endpoint configured or provided for WebSocket subscription.");
+        }
+
+        const candidates = effectiveEndpointStr.split(",").map(u => u.trim()).filter(Boolean);
+        let targetUrl = candidates[0];
+
+        // In federated mode, route to the specific node whose schema defines the requested subscription field
+        if (candidates.length > 1) {
+            await getSchema(false);
+            const matchedSchema = cachedSchemas.find((s) => {
+                const subFields = s.getSubscriptionType()?.getFields();
+                return subFields && rootFields.some((f) => Boolean(subFields[f]));
+            });
+            if (matchedSchema?._originUrl) {
+                targetUrl = matchedSchema._originUrl;
+            }
+        }
+
+        // Reuse existing header security policy (env.HEADERS only sent to configured endpoints)
+        const outboundHeaders = buildRequestHeaders(targetUrl, runtimeHeaders);
+        delete outboundHeaders["Content-Type"];
+        delete outboundHeaders["Accept"];
+
+        const sub = subscriptionManager.subscribe({
+            endpoint: targetUrl,
+            query: args.query,
+            variables: fetchVariables,
+            headers: outboundHeaders,
+            onEventCallback: (s) => {
+                // Notify MCP-capable clients that the subscription resource updated
+                server.server.notification({
+                    method: "notifications/resources/updated",
+                    params: { uri: `graphql://subscriptions/${s.id}` }
+                }).catch(() => {});
+            }
+        });
+
+        try { server.sendResourceListChanged(); } catch {}
+
+        return {
+            content: [{
+                type: "text" as const,
+                text: JSON.stringify({
+                    subscriptionId: sub.id,
+                    endpoint: sub.endpoint,
+                    wsUrl: sub.wsUrl,
+                    status: sub.status,
+                    tip: "Use action='wait' to block until the next event arrives, action='poll' to drain buffered events, or action='unsubscribe' when finished."
+                }, null, 2)
+            }]
+        };
+    } catch (error: any) {
+        return {
+            content: [{ type: "text" as const, text: `❌ Subscription error: ${error.message}` }],
+            isError: true
+        };
+    }
+};
+
+toolHandlers.set("subscribe-graphql", subscribeGraphqlHandler);
+registerTool(
+    server,
+    toolHandlers,
+    registeredToolsMetadata,
+    "subscribe-graphql",
+    "Manage real-time GraphQL WebSocket subscriptions (graphql-ws) with a bounded event ring-buffer. " +
+    "Actions: 'subscribe' (opens a WS stream for a GraphQL subscription query and returns subscriptionId), " +
+    "'wait' (blocks up to timeoutMs until the next event arrives — ideal for sequential workflows), " +
+    "'poll' (drains all buffered events received since last check), " +
+    "'list' (shows active streams), 'unsubscribe' (closes stream and frees resources).",
+    {
+        action: z.enum(["subscribe", "poll", "wait", "unsubscribe", "list"]).optional().describe(
+            "Lifecycle action (defaults to 'subscribe' when 'query' is provided, 'poll' when 'subscriptionId' is provided, or 'list')."
+        ),
+        query: z.string().optional().describe(
+            "GraphQL subscription document string (required for action='subscribe', e.g. 'subscription { beatHit { layerId target note } }')."
+        ),
+        variables: z.string().optional().describe(
+            "Optional JSON-encoded string of GraphQL operation variables."
+        ),
+        headers: z.string().optional().describe(
+            "Optional JSON-encoded string of extra connectionParams/headers for this subscription only."
+        ),
+        endpoint: z.string().optional().describe(
+            "Optional target GraphQL HTTP/WS URL overriding the default ENDPOINT."
+        ),
+        subscriptionId: z.string().optional().describe(
+            "Target subscription ID returned by action='subscribe' (required for 'poll', 'wait', 'unsubscribe')."
+        ),
+        timeoutMs: z.coerce.number().min(500).max(60000).optional().describe(
+            "Max wait time in milliseconds for action='wait' (default: 15000, max: 60000)."
+        ),
+    },
+    subscribeGraphqlHandler,
+    {
+        title: "Subscribe to GraphQL Stream",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true
+    }
+);
+
+/**
  * Tool: introspect-schema
  * Provides a global view of all nodes and resolves type conflicts.
  */
@@ -1206,15 +1420,20 @@ export const introspectHandler = async (args: {
         const body = manifest.map((m: any) => {
             const capabilities = groupCapabilities(m.availableMutations);
             const aux: string[] = Array.isArray(m.auxiliaryTypes) ? m.auxiliaryTypes : [];
+            const nodeSchema = callSchemas.find(s => s._originUrl === m.endpoint);
+            const subFieldsMap = nodeSchema?.getSubscriptionType()?.getFields();
+            const availableSubscriptions: string[] = Array.isArray(m.availableSubscriptions)
+                ? m.availableSubscriptions
+                : (subFieldsMap ? Object.keys(subFieldsMap) : []);
 
             if (keyword) {
                 const queries = Array.isArray(m.availableQueries) ? m.availableQueries : [];
                 const matchedQueries = queries.filter((q: string) => q.toLowerCase().includes(keyword));
+                const matchedSubscriptions = availableSubscriptions.filter((s: string) => s.toLowerCase().includes(keyword));
                 const matchedTypes = [...m.domainEntities, ...aux].filter((t: string) =>
                     t.toLowerCase().includes(keyword)
                 );
 
-                const nodeSchema = callSchemas.find(s => s._originUrl === m.endpoint);
                 const matchedFields: string[] = [];
                 if (nodeSchema) {
                     const { isObjectType, isInterfaceType } = require("graphql");
@@ -1247,21 +1466,30 @@ export const introspectHandler = async (args: {
                     ? `${matchedFields.slice(0, 40).join(', ')} (+${matchedFields.length - 40} more)`
                     : (matchedFields.length > 0 ? matchedFields.join(', ') : 'None');
 
-                return [
+                const filterLines = [
                     `🌐 NODE: ${m.endpoint}`,
                     `   MATCHING QUERIES: ${matchedQueries.length > 0 ? matchedQueries.join(', ') : 'None matching filter'}`,
                     `   MATCHING MUTATIONS: ${capabilities}`,
+                ];
+                if (availableSubscriptions.length > 0) {
+                    filterLines.push(`   MATCHING SUBSCRIPTIONS: ${matchedSubscriptions.length > 0 ? matchedSubscriptions.join(', ') : 'None matching filter'}`);
+                }
+                filterLines.push(
                     `   MATCHING TYPES: ${matchedTypes.length > 0 ? matchedTypes.join(', ') : 'None'}`,
                     `   MATCHING FIELDS: ${fieldPreview}`
-                ].join('\n');
+                );
+                return filterLines.join('\n');
             }
 
             const { core, collapsedSummary } = collapseSuffixGroups(m.domainEntities);
             const lines = [
                 `🌐 NODE: ${m.endpoint}`,
                 `   CAPABILITIES: ${capabilities}`,
-                `   ENTITIES: ${core.join(', ')}`
             ];
+            if (availableSubscriptions.length > 0) {
+                lines.push(`   SUBSCRIPTIONS: ${availableSubscriptions.join(', ')} — introspect 'Subscription' or invoke via subscribe-graphql`);
+            }
+            lines.push(`   ENTITIES: ${core.join(', ')}`);
             if (collapsedSummary) {
                 lines.push(`   COLLAPSED ENTITY GROUPS: [${collapsedSummary}] — queryable via typeNames or filter`);
             }
@@ -1450,6 +1678,41 @@ server.registerResource(
     async (uri) => readManifestResource(uri)
 );
 
+server.registerResource(
+    "subscription-stream-buffer",
+    new ResourceTemplate("graphql://subscriptions/{subscriptionId}", {
+        list: async () => ({
+            resources: subscriptionManager.list().map((s) => ({
+                uri: `graphql://subscriptions/${s.id}`,
+                name: `subscription-${s.id}`,
+                description: `Buffered events for subscription ${s.id} (${s.status})`,
+                mimeType: "application/json",
+            })),
+        }),
+    }),
+    {
+        description: "Read buffered events for an active GraphQL WebSocket subscription without draining.",
+        mimeType: "application/json",
+    },
+    async (uri, variables) => {
+        const subId = String(variables.subscriptionId || "");
+        const { subscription, events, droppedCount } = subscriptionManager.poll(subId, false);
+        return {
+            contents: [{
+                uri: uri.toString(),
+                mimeType: "application/json",
+                text: JSON.stringify({
+                    subscriptionId: subscription.id,
+                    status: subscription.status,
+                    eventsCount: events.length,
+                    ...(droppedCount > 0 ? { droppedCount } : {}),
+                    events,
+                }, null, 2),
+            }],
+        };
+    }
+);
+
 let sessionMeta: Record<string, any> = {};
 
 function sendJsonResponse(res: ServerResponse, data: any, statusCode: number = 200) {
@@ -1533,6 +1796,11 @@ async function executeGraphQL(query: string, variables: any, clientHeaders?: Rec
 
 // --- HTTP ADAPTER FOR GRAPHIQL & NATIVE GRAPHQL ---
 async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bindHost: string) {
+    // Let WebSocketServer handle HTTP Upgrade requests
+    if (req.headers.upgrade?.toLowerCase() === 'websocket') {
+        return;
+    }
+
     // 🛡️ Origin/Host gate runs before any body read or routing
     const decision = evaluateRequest({
         method: req.method,
@@ -1624,7 +1892,7 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                         id,
                         result: {
                             protocolVersion: "2025-11-25",
-                            capabilities: { tools: {}, prompts: {} },
+                            capabilities: { tools: {}, prompts: {}, resources: {} },
                             serverInfo: { name: env.NAME, version: getVersion() }
                         }
                     });
@@ -1698,6 +1966,36 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                         }, 400);
                     }
 
+                    if (parsedUri.protocol === "graphql:" && parsedUri.hostname === "subscriptions") {
+                        const subId = parsedUri.pathname.replace(/^\/+/, "");
+                        try {
+                            const { subscription, events, droppedCount } = subscriptionManager.poll(subId, false);
+                            return sendJsonResponse(res, {
+                                jsonrpc: '2.0',
+                                id,
+                                result: {
+                                    contents: [{
+                                        uri: rawUri,
+                                        mimeType: "application/json",
+                                        text: JSON.stringify({
+                                            subscriptionId: subscription.id,
+                                            status: subscription.status,
+                                            eventsCount: events.length,
+                                            ...(droppedCount > 0 ? { droppedCount } : {}),
+                                            events,
+                                        }, null, 2),
+                                    }],
+                                },
+                            });
+                        } catch (err: any) {
+                            return sendJsonResponse(res, {
+                                jsonrpc: '2.0',
+                                id,
+                                error: { code: -32602, message: err.message }
+                            }, 400);
+                        }
+                    }
+
                     if (parsedUri.protocol !== "graphql:" || parsedUri.hostname !== "manifest") {
                         return sendJsonResponse(res, {
                         jsonrpc: '2.0',
@@ -1724,6 +2022,12 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse, bind
                                     uriTemplate: "graphql://manifest{?typeNames,typeDepth,filter,endpoint}",
                                     name: "federated-manifest-filtered",
                                     description: "Inspect specific GraphQL types, fields, and depth from the federated schema.",
+                                    mimeType: "application/json"
+                                },
+                                {
+                                    uriTemplate: "graphql://subscriptions/{subscriptionId}",
+                                    name: "subscription-stream-buffer",
+                                    description: "Read buffered events for an active GraphQL WebSocket subscription.",
                                     mimeType: "application/json"
                                 }
                             ]
@@ -1815,6 +2119,17 @@ async function main() {
         const bindHost = resolveBindHost({ portEnv: process.env.PORT, inDocker: isDocker() });
         const httpSrv = http.createServer((req, res) => handleHttpRequest(req, res, bindHost));
 
+        attachSubscriptionProxy({
+            httpServer: httpSrv,
+            bindHost,
+            getActiveEndpoint: () => playgroundEndpoint || activeEndpoint,
+            getSchemas: async () => {
+                await getSchema(false);
+                return cachedSchemas;
+            },
+            buildHeaders: (targetUrl, runtimeHeaders) => buildRequestHeaders(targetUrl, runtimeHeaders),
+        });
+
         const safeBindLabel = isLoopbackBind(bindHost) ? "127.0.0.1" : "0.0.0.0";
 
         const start = (port: number) => {
@@ -1874,8 +2189,8 @@ async function main() {
     getSchema(true).catch(err => console.error(`[BOOT-WARN] Initial sync failed: ${sanitizeErrorForLog(err)}`));
 }
 
-process.on('SIGINT', () => { console.error('[SYSTEM] Shutting down...'); process.exit(0); });
-process.on('SIGTERM', () => { process.exit(0); });
+process.on('SIGINT', () => { console.error('[SYSTEM] Shutting down...'); subscriptionManager.disposeAll(); process.exit(0); });
+process.on('SIGTERM', () => { subscriptionManager.disposeAll(); process.exit(0); });
 
 if (!("WebSocketPair" in globalThis) && !process.env.CF_PAGES) {
     // We check if main exists as a function in the scope before calling it

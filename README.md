@@ -15,7 +15,7 @@ If you have ever seen the `<error>Tool result is too large</error>` while trying
 * **Avoid the 1MB Ceiling:** It shifts the responsibility for scope from the server to the caller. Instead of a unilateral "everything or nothing" dump, you get a **compact domain manifest** (collapsing boilerplate `Input`/`Enum`/`Scalar` types and grouping large mutation sets by verb) plus granular control via `filter`, `typeNames`, and `typeDepth`.
 * **Surgical Precision:** Search across root queries, mutations, and `Type.field` paths with `filter` (prioritizing core domain entities), or selectively introspect only the nodes you need (`Repository`, `User`, `Message`), keeping your context window clean and your LLM focused.
 * **Predictability over Immunity:** It doesn't promise "unlimited" capacity—it promises predictability. In enterprise systems, you need a tool that lets you navigate the graph surgically and fail predictably if you overstep, rather than a "black box" that dies on you the moment the schema grows.
-* **Constant Footprint vs. Tool Explosion:** Static REST-wrapped MCP servers face an inherent completeness paradox—exposing dozens of hand-crafted tools consumes tens of thousands of transport tokens on `tools/list` while still leaving large parts of the underlying API unreachable. With zero API-specific wrapper code, `mcp-graphql-enhanced` exposes **100% of any GraphQL schema** through just two primitives (`introspect-schema` + `query-graphql`) at a fixed **~714-token** `tools/list` transport footprint in `v5.2.0` (up from ~568 tokens in `v4.x` after adding multi-node federation and manifest `filter` controls), and automatically supports new fields the moment the upstream schema evolves.
+* **Constant Footprint vs. Tool Explosion:** Static REST-wrapped MCP servers face an inherent completeness paradox—exposing dozens of hand-crafted tools consumes tens of thousands of transport tokens on `tools/list` while still leaving large parts of the underlying API unreachable. With zero API-specific wrapper code, `mcp-graphql-enhanced` exposes **100% of any GraphQL schema**—queries, mutations, and real-time WebSocket subscriptions—through three lean primitives (`introspect-schema` + `query-graphql` + `subscribe-graphql`) at a sub-1K `tools/list` transport footprint, and automatically supports new fields the moment the upstream schema evolves.
 
 > **Demonstration (Full-Graph Coverage & Maintainer Discussion — `v4.x`):** Compare the two-tool GraphQL approach (`v4.x`) against static REST tool catalogs on live GitHub API workloads, including architectural feedback from GitHub MCP maintainer `@SamMorrowDrums`:
 > 🔗 Context Window & Token Overhead Benchmark ([GitHub Discussion #3891](https://github.com/github/github-mcp-server/discussions/3891))
@@ -38,6 +38,7 @@ Real-world token footprints measured in Claude Desktop across the three major Gi
 This is the best place to share feedback, report issues, or suggest new "enhanced" features for the bridge.
 
 ## ✨ Key Enhancements
+* ✅ **Real-Time GraphQL Subscriptions (`graphql-ws`, since v5.5.0)** — Subscribe to live GraphQL WebSocket streams via `subscribe-graphql` (`subscribe`, `wait`, `poll`, `list`, `unsubscribe`) with a bounded ring-buffer (50 events/stream), federated root-field routing, `graphql://subscriptions/{subscriptionId}` MCP resources, and built-in WebSocket proxying in GraphiQL 3.
 * ✅ **Hybrid Schema + Endpoint Stitching (since v5.1.0)** — Combine a local or remote SDL `SCHEMA` file with a live `ENDPOINT` simultaneously: introspect and validate AST against the unified supergraph contract while routing live queries and mutations to `ENDPOINT`.
 * ✅ **Dynamic Endpoint Switching** — Hot-swap targets on the fly directly via tool arguments without restarting the server or losing session context.
 * ✅ **Built-in GraphiQL IDE** — Visual playground at / (or /graphql, /graphiql) with pre-configured headers for instant testing and introspection.
@@ -130,9 +131,11 @@ This server runs in **dual transport mode**, supporting both the standard **STDI
 
 This allows external systems, web applications, and direct `curl` commands to access the server's tools with **live request logging** in your terminal (`[HTTP-RPC]` logs).
 
+
 | **Endpoint** | **Method** | **Description** |
 | :--- | :--- | :--- |
-| `/graphiql` | `GET` | Human Interface: The visual GraphQL IDE. |
+| `/graphiql` | `GET` | Human Interface: The visual GraphQL IDE (with live `graphql-ws` subscription support). |
+| `/graphql` | `WS` | WebSocket proxy (`graphql-ws` protocol) routing browser subscriptions to the active or federated upstream node. |
 | `/manifest` | `GET` | Browser-friendly Domain Manifest inspector (`text/plain` or `application/json`). Supports `?endpoint=`, `?filter=`, `?typeNames=`, and `?typeDepth=` query params. |
 | `/mcp` | `POST` | The main JSON-RPC 2.0 endpoint for tool execution. |
 | `/health` | `GET` | Simple health check, returns `{ status: 'ok' }`. |
@@ -316,6 +319,22 @@ curl -X POST http://localhost:6274/mcp \
       "uri": "graphql://manifest"
     },
     "id": 11
+  }'
+
+# Open a GraphQL WebSocket subscription stream (v5.5.0+)
+curl -X POST http://localhost:6274/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+      "name": "subscribe-graphql",
+      "arguments": {
+        "action": "subscribe",
+        "query": "subscription { beatHit { layerId target note } }"
+      }
+    },
+    "id": 12
   }'
 ```
  (using port 6275 if 6274 was busy)
@@ -568,9 +587,10 @@ Ever wished your GraphQL queries generated inside Claude Desktop or Antigravity 
 `@letoribo/mcp-graphql-enhanced` provides an HTTP/SSE bridge to [mcp-graphiql](https://github.com/letoribo/mcp-graphiql). Whenever your AI agent calls `query-graphql`, the payload streams instantly into an active GraphiQL tab, while `introspect-schema` hot-reloads and updates the Docs explorer in real time when switching endpoints.
 ## Resources (since v5.3.0)
 - **`graphql://manifest`** (`federated-manifest`, `text/plain`): Exposes the ultra-compact Federated Domain Manifest as a native MCP resource. Clients like Claude Desktop or Cursor can attach `@graphql://manifest` directly into the prompt context for zero-turn schema awareness (~98%+ smaller than raw introspection).
+- **`graphql://subscriptions/{subscriptionId}`** (`subscription-stream-buffer`, `application/json`, since v5.5.0): Native MCP resource template exposing the bounded ring-buffer of an active WebSocket subscription without draining it. Emits `notifications/resources/list_changed` and `notifications/resources/updated` as live events arrive.
 - **HTTP Mirror (`GET /manifest`, since v5.4.0):** In dual-transport HTTP mode, the exact same manifest can be opened directly in any browser at `http://localhost:6274/manifest` (with optional `?endpoint=`, `?filter=`, `?typeNames=`, and `?typeDepth=` parameters).
 ## Available Tools
-The server provides two main tools:
+The server provides three core tools covering the entire GraphQL specification (`Query`, `Mutation`, and `Subscription`):
 1. **introspect-schema**: Retrieves a compact domain manifest, searches matching schema elements, or extracts lean JSON type definitions for specific types and root fields. Use this first to navigate the graph structure.
   - ***Arguments:***
     - `filter` *(optional, string)*: Case-insensitive substring filter to search matching root queries, mutations, types, and `Type.field` paths in the manifest (prioritizing core domain entities).
@@ -587,6 +607,15 @@ The server provides two main tools:
     - `endpoint` *(optional, string)*: Target GraphQL HTTP/HTTPS URL to dynamically switch endpoint on the fly before executing query.
     - `headers` *(optional, string)*: JSON stringified object of custom HTTP headers (e.g., `'{"Authorization": "Bearer token"}'`).
     - `validateOnly` *(optional, boolean)*: Dry-run validation flag (default: `false`). When `true`, validates query syntax, arguments, and field types against cached node schemas without sending any network request.
+3. **subscribe-graphql** *(since v5.5.0)*: Manage real-time GraphQL WebSocket subscriptions (`graphql-ws` protocol) with a bounded event ring-buffer (up to 50 events per stream) and automatic federated node routing.
+  - ***Arguments:***
+    - `action` *(optional, string)*: Lifecycle operation — `"subscribe"` (opens a WS stream and returns `subscriptionId`), `"wait"` (blocks up to `timeoutMs` until the next event arrives, ideal for sequential agent turns), `"poll"` (drains all buffered events received since last check), `"list"` (lists active streams), or `"unsubscribe"` (closes the WebSocket and frees resources).
+    - `query` *(optional, string)*: GraphQL `subscription` document string (required for `action: "subscribe"`, e.g., `'subscription { beatHit { layerId target note } }'`).
+    - `variables` *(optional, string)*: JSON-encoded string of GraphQL operation variables.
+    - `subscriptionId` *(optional, string)*: Target subscription ID returned by `action: "subscribe"` (required for `"wait"`, `"poll"`, and `"unsubscribe"`).
+    - `timeoutMs` *(optional, number)*: Maximum wait time in milliseconds for `action: "wait"` (default: `15000`, range: `500–60000`).
+    - `endpoint` *(optional, string)*: Target GraphQL HTTP/WS URL overriding the default `ENDPOINT`.
+    - `headers` *(optional, string)*: JSON-encoded string of extra `connectionParams` / auth headers (enforced by the same `ENDPOINT` scope rules as HTTP requests).
 
 💡 Note: Dynamic Headers vs Static env
 Previously, auth tokens had to be hardcoded statically at startup inside the configuration's "env" block (e.g., in claude_desktop_config.json).
